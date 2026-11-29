@@ -199,7 +199,14 @@ public final class MainActivity extends Activity {
         if (nav && title.equals("Начало")) {
             LinearLayout heading = row();
             heading.addView(titleView, new LinearLayout.LayoutParams(0, -2, 1));
+            addButton(heading, "Филми по години", () -> years(true));
+            addButton(heading, "Сериали по години", () -> years(false));
             addButton(heading, "Обновявания", () -> updates.settings());
+            container.addView(heading);
+        } else if (nav && (title.equals("Филми") || title.equals("Сериали"))) {
+            LinearLayout heading = row();
+            heading.addView(titleView, new LinearLayout.LayoutParams(0, -2, 1));
+            addButton(heading, "По години", () -> years(title.equals("Филми")));
             container.addView(heading);
         } else {
             container.addView(titleView);
@@ -285,10 +292,6 @@ public final class MainActivity extends Activity {
                     for (ZenoSite.Item item : all) if (item.url.contains(path)) section.add(item);
                     grid(content, section);
                 }
-                Element year = page.selectFirst("a[href*=/year/]");
-                if (year != null && ZenoSite.siteUrl(year.absUrl("href"))) {
-                    addButton(content, year.text(), () -> catalog(year.text(), year.absUrl("href")));
-                }
             } else {
                 renderCatalog(content, title, page);
             }
@@ -315,17 +318,56 @@ public final class MainActivity extends Activity {
         load(content, () -> ZenoSite.genres(ZenoSite.open(ZenoSite.ROOT)), items -> {
             LinearLayout line = null;
             for (int i = 0; i < items.size(); i++) {
-                if (i % 4 == 0) {
-                    line = row();
-                    content.addView(line);
-                }
+                if (i % 4 == 0) line = categoryRow(content);
                 ZenoSite.Item item = items.get(i);
-                TextView genre = button(item.title, () -> catalog(item.title, item.url));
-                LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(dp(141), -2);
-                params.setMargins(0, 0, dp(10), dp(10));
-                line.addView(genre, params);
+                categoryTile(line, item.title.replace("Научна-фантастика", "Научна фантастика"),
+                        () -> catalog(item.title, item.url));
             }
             if (items.isEmpty()) content.addView(label("Няма налични жанрове.", 19, MUTED, false));
+        });
+    }
+
+    private LinearLayout categoryRow(LinearLayout content) {
+        LinearLayout line = row();
+        line.setBaselineAligned(false);
+        line.setWeightSum(4);
+        content.addView(line, new LinearLayout.LayoutParams(-1, -2));
+        return line;
+    }
+
+    private void categoryTile(LinearLayout line, String title, Runnable action) {
+        TextView tile = button(title, action);
+        tile.setPadding(dp(8), dp(5), dp(8), dp(5));
+        tile.setMaxLines(2);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, dp(58), 1);
+        params.setMargins(dp(5), dp(5), dp(5), dp(5));
+        line.addView(tile, params);
+    }
+
+    private void years(boolean movies) {
+        String type = movies ? "Филми" : "Сериали";
+        LinearLayout shell = shell(type + " по години", true);
+        LinearLayout content = content(shell);
+        show(shell);
+        load(content, ZenoSite::years, years -> {
+            LinearLayout line = null;
+            for (int i = 0; i < years.size(); i++) {
+                if (i % 4 == 0) line = categoryRow(content);
+                String year = years.get(i);
+                categoryTile(line, year, () -> yearCatalog(movies, year, ZenoSite.ROOT + "year/" + year + "/"));
+            }
+        });
+    }
+
+    private void yearCatalog(boolean movies, String year, String url) {
+        String title = (movies ? "Филми" : "Сериали") + " · " + year;
+        LinearLayout shell = shell(title, false);
+        LinearLayout content = content(shell);
+        show(shell);
+        load(content, () -> ZenoSite.titlesByYear(year, movies ? "/movie/" : "/tv-show/", url), page -> {
+            grid(content, page.items);
+            if (page.items.isEmpty()) content.addView(label("Няма намерени заглавия.", 19, MUTED, false));
+            if (!page.next.isEmpty()) addButton(content, "Следваща ›", () -> yearCatalog(movies, year, page.next));
         });
     }
 

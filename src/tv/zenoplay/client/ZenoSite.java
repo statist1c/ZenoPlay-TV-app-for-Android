@@ -14,6 +14,9 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.TreeSet;
+import java.util.Collections;
+import org.jsoup.parser.Parser;
 
 final class ZenoSite {
     static final String ROOT = "https://zenoplay.to/";
@@ -81,6 +84,49 @@ final class ZenoSite {
             cards.add(new Item(title, url, picture, subtitle));
         }
         return cards;
+    }
+
+    static List<String> years() throws IOException {
+        Document sitemap = Jsoup.connect(ROOT + "years-sitemap.xml").userAgent(AGENT)
+                .timeout(15000).parser(Parser.xmlParser()).get();
+        Set<String> years = new TreeSet<>(Collections.reverseOrder());
+        for (Element location : sitemap.select("url > loc")) {
+            String url = location.text();
+            if (!siteUrl(url)) continue;
+            String path = URI.create(url).getPath();
+            if (path.matches("/year/[0-9]{4}/")) years.add(path.substring(6, 10));
+        }
+        if (years.isEmpty()) throw new IOException("Year index unavailable");
+        return new ArrayList<>(years);
+    }
+
+    static final class YearPage {
+        final List<Item> items;
+        final String next;
+
+        YearPage(List<Item> items, String next) {
+            this.items = items;
+            this.next = next;
+        }
+    }
+
+    static YearPage titlesByYear(String year, String type, String url) throws IOException {
+        String archive = ROOT + "year/" + year + "/";
+        Set<String> visited = new HashSet<>();
+        while (url.startsWith(archive) && visited.add(url)) {
+            Document page = open(url);
+            List<Item> items = new ArrayList<>();
+            for (Item item : cards(page.selectFirst("main"))) {
+                if (year.equals(item.subtitle) && URI.create(item.url).getPath().startsWith(type)) {
+                    items.add(item);
+                }
+            }
+            String next = attr(page, "a.next.page-numbers, link[rel=next]", "abs:href");
+            if (!next.startsWith(archive) || visited.contains(next)) next = "";
+            if (!items.isEmpty() || next.isEmpty()) return new YearPage(items, next);
+            url = next;
+        }
+        return new YearPage(Collections.emptyList(), "");
     }
 
     static List<Item> genres(Document page) {

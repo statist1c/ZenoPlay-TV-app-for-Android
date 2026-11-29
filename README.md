@@ -2,7 +2,7 @@
 
 ZenoPlay TV is an Android TV and Google TV app for browsing the live [ZenoPlay catalog](https://zenoplay.to/) with a remote. The interface is in Bulgarian.
 
-- Browse movies and series in a poster grid, or explore genres and collections.
+- Browse movies and series in a poster grid, or explore genres and collections. Use **Филми по години** or **Сериали по години** to browse by the year shown under each poster.
 - Search by title and open series by season and episode.
 - Choose a ZenoPlay provider on the detail screen and open its player full-screen. Playback and player controls depend on the provider.
 
