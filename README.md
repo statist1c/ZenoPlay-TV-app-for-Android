@@ -6,6 +6,10 @@ ZenoPlay TV is an Android TV and Google TV app for browsing the live [ZenoPlay c
 - Search by title and open series by season and episode.
 - Choose a ZenoPlay provider on the detail screen and open its player full-screen. Playback and player controls depend on the provider.
 
+## Tested on a TV
+
+I tested ZenoPlay TV on my Daewoo running Android TV 14, and it works great with the original remote.
+
 ## Build on Windows
 
 Install JDK 17, Android SDK Platform 35, and Android SDK Build-Tools 35.0.0. Download [jsoup 1.18.3](https://repo.maven.apache.org/maven2/org/jsoup/jsoup/1.18.3/jsoup-1.18.3.jar).
