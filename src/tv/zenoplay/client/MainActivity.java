@@ -1,6 +1,9 @@
 package tv.zenoplay.client;
 
 import android.app.Activity;
+import android.content.Intent;
+import android.media.session.MediaSession;
+import android.media.session.PlaybackState;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
@@ -11,6 +14,15 @@ import android.os.Bundle;
 import android.text.TextUtils;
 import android.util.LruCache;
 import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.os.SystemClock;
+import android.widget.Toast;
+import androidx.webkit.WebViewCompat;
+import androidx.webkit.WebViewFeature;
+import java.util.Collections;
+import java.util.Scanner;
+import java.util.UUID;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
@@ -54,6 +66,16 @@ public final class MainActivity extends Activity {
     private FrameLayout root;
     private Screen current;
     private WebView webPlayer;
+    private MediaSession mediaSession;
+    private LinearLayout playerControls;
+    private View playControl;
+    private TextView pointer;
+    private float pointerX, pointerY;
+    private String mediaChannel;
+    private int mediaCommand;
+    private boolean scriptReady;
+    private final Runnable hideControls = this::hidePlayerControls;
+    private Updates updates;
     private static final int LOAD_TAG = 0x7f0f0001;
     private View fullscreen;
     private WebChromeClient.CustomViewCallback fullscreenCallback;
@@ -73,6 +95,8 @@ public final class MainActivity extends Activity {
         setContentView(root);
         immersive();
         catalog("Начало", ZenoSite.ROOT);
+        updates = new Updates(this, network);
+        updates.check(false);
     }
 
     private void immersive() {
@@ -169,7 +193,14 @@ public final class MainActivity extends Activity {
         container.addView(bar);
         TextView titleView = label(title, 31, Color.WHITE, true);
         titleView.setPadding(0, dp(15), 0, dp(12));
-        container.addView(titleView);
+        if (nav && title.equals("Начало")) {
+            LinearLayout heading = row();
+            heading.addView(titleView, new LinearLayout.LayoutParams(0, -2, 1));
+            addButton(heading, "Обновявания", () -> updates.settings());
+            container.addView(heading);
+        } else {
+            container.addView(titleView);
+        }
         return container;
     }
 
@@ -473,6 +504,7 @@ public final class MainActivity extends Activity {
         WebView view = webPlayer;
         view.setBackgroundColor(Color.BLACK);
         view.setFocusable(true);
+        if (android.os.Build.VERSION.SDK_INT >= 26) view.setDefaultFocusHighlightEnabled(false);
         view.getSettings().setJavaScriptEnabled(true);
         view.getSettings().setDomStorageEnabled(true);
         view.getSettings().setMediaPlaybackRequiresUserGesture(false);
@@ -494,7 +526,10 @@ public final class MainActivity extends Activity {
                 fullscreen = video;
                 fullscreenCallback = callback;
                 root.addView(video, new FrameLayout.LayoutParams(-1, -1));
-                video.requestFocus();
+                if (playerControls != null) playerControls.bringToFront();
+                if (pointer != null) pointer.bringToFront();
+                if (playerControls != null && playerControls.isShown()) playControl.requestFocus();
+                else video.requestFocus();
                 immersive();
             }
             @Override public void onHideCustomView() { hideFullscreen(); }
@@ -506,7 +541,204 @@ public final class MainActivity extends Activity {
                 + "<style>html,body{height:100%;margin:0;background:#000}iframe{display:block;width:100%;height:100%;border:0}</style>"
                 + "<iframe tabindex='0' title='Video player' src=\"" + TextUtils.htmlEncode(player.url)
                 + "\" referrerpolicy='origin' allow='autoplay; encrypted-media; fullscreen; picture-in-picture' allowfullscreen></iframe>";
+        mediaChannel = UUID.randomUUID().toString();
+        scriptReady = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT);
+        if (scriptReady) {
+            try (Scanner scanner = new Scanner(getResources().openRawResource(R.raw.player_remote), "UTF-8")) {
+                String script = scanner.useDelimiter("\\A").next().replace("__CHANNEL__", mediaChannel);
+                WebViewCompat.addDocumentStartJavaScript(view, script, Collections.singleton("*"));
+            }
+        }
+        createPlayerControls(player.title);
+        startMediaSession();
         view.loadDataWithBaseURL(ZenoSite.ROOT, html, "text/html", "UTF-8", null);
+    }
+
+    @SuppressWarnings("deprecation")
+    private void startMediaSession() {
+        mediaSession = new MediaSession(this, "ZenoPlay playback");
+        mediaSession.setFlags(MediaSession.FLAG_HANDLES_MEDIA_BUTTONS | MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS);
+        mediaSession.setCallback(new MediaSession.Callback() {
+            @Override public boolean onMediaButtonEvent(Intent intent) {
+                KeyEvent key = intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT);
+                return key != null && mediaKey(key);
+            }
+            @Override public void onPlay() { media("play"); }
+            @Override public void onPause() { media("pause"); }
+            @Override public void onStop() { media("stop"); }
+            @Override public void onRewind() { media("rewind"); }
+            @Override public void onFastForward() { media("forward"); }
+        });
+        mediaSession.setPlaybackState(new PlaybackState.Builder().setState(
+                PlaybackState.STATE_BUFFERING, PlaybackState.PLAYBACK_POSITION_UNKNOWN, 0)
+                .setActions(PlaybackState.ACTION_PLAY_PAUSE | PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE
+                        | PlaybackState.ACTION_REWIND | PlaybackState.ACTION_FAST_FORWARD | PlaybackState.ACTION_STOP)
+                .build());
+        mediaSession.setActive(true);
+    }
+
+    private void createPlayerControls(String provider) {
+        playerControls = row();
+        playerControls.setGravity(Gravity.CENTER);
+        playerControls.setBackgroundColor(0xe6101722);
+        playerControls.setPadding(dp(12), dp(6), dp(12), dp(6));
+        addButton(playerControls, "−10 с", () -> media("rewind"));
+        addButton(playerControls, "▶ / ⏸", () -> media("toggle"));
+        playControl = playerControls.getChildAt(1);
+        playControl.setContentDescription("Пускане или пауза");
+        addButton(playerControls, "+10 с", () -> media("forward"));
+        addButton(playerControls, "■ Стоп", () -> media("stop"));
+        addButton(playerControls, "Опции на плеъра", this::enablePointer);
+        playerControls.setContentDescription(provider);
+        for (int i = 0; i < playerControls.getChildCount(); i++) {
+            View control = playerControls.getChildAt(i);
+            control.setNextFocusUpId(control.getId());
+            control.setNextFocusDownId(control.getId());
+            control.setNextFocusLeftId(playerControls.getChildAt(Math.max(0, i - 1)).getId());
+            control.setNextFocusRightId(playerControls.getChildAt(Math.min(playerControls.getChildCount() - 1, i + 1)).getId());
+        }
+        root.addView(playerControls, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
+        playerControls.setVisibility(View.GONE);
+    }
+
+    private void showPlayerControls() {
+        if (playerControls == null) return;
+        if (!playerControls.isShown()) {
+            playerControls.setVisibility(View.VISIBLE);
+            playControl.requestFocus();
+        }
+        root.removeCallbacks(hideControls);
+        root.postDelayed(hideControls, 6500);
+    }
+
+    private void hidePlayerControls() {
+        if (playerControls == null) return;
+        root.removeCallbacks(hideControls);
+        playerControls.setVisibility(View.GONE);
+        if (fullscreen != null) fullscreen.requestFocus();
+        else if (webPlayer != null) webPlayer.requestFocus();
+    }
+
+    private void enablePointer() {
+        hidePlayerControls();
+        pointer = label("✚", 24, ACCENT, true);
+        pointer.setGravity(Gravity.CENTER);
+        pointer.setShadowLayer(dp(3), 0, 0, Color.BLACK);
+        root.addView(pointer, new FrameLayout.LayoutParams(dp(32), dp(32)));
+        pointerX = root.getWidth() / 2f;
+        pointerY = root.getHeight() / 2f;
+        movePointer(0, 0);
+        Toast.makeText(this, "Стрелки: местене · OK: избор · Назад: изход", Toast.LENGTH_SHORT).show();
+    }
+
+    private void movePointer(int dx, int dy) {
+        pointerX = Math.max(1, Math.min(root.getWidth() - 1, pointerX + dp(dx)));
+        pointerY = Math.max(1, Math.min(root.getHeight() - 1, pointerY + dp(dy)));
+        pointer.setTranslationX(pointerX - dp(16));
+        pointer.setTranslationY(pointerY - dp(16));
+        View target = fullscreen != null ? fullscreen : webPlayer;
+        long now = SystemClock.uptimeMillis();
+        MotionEvent hover = MotionEvent.obtain(now, now, MotionEvent.ACTION_HOVER_MOVE, pointerX, pointerY, 0);
+        hover.setSource(android.view.InputDevice.SOURCE_MOUSE);
+        target.dispatchGenericMotionEvent(hover);
+        hover.recycle();
+    }
+
+    private void tapPlayer(float x, float y) {
+        View target = fullscreen != null ? fullscreen : webPlayer;
+        if (target == null || target.getWidth() == 0) return;
+        long now = SystemClock.uptimeMillis();
+        for (int action : new int[]{MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP}) {
+            MotionEvent touch = MotionEvent.obtain(now, now, action, x, y, 0);
+            touch.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);
+            target.dispatchTouchEvent(touch);
+            touch.recycle();
+        }
+    }
+
+    private void media(String command) {
+        WebView view = webPlayer;
+        if (view == null) return;
+        int id = ++mediaCommand;
+        boolean canTap = command.equals("toggle") || command.equals("play");
+        if (!scriptReady) {
+            if (canTap) tapPlayer(root.getWidth() / 2f, root.getHeight() / 2f);
+            else if (command.equals("stop")) onBackPressedFromStop();
+            else showProviderHint();
+            return;
+        }
+        view.evaluateJavascript("window.postMessage({channel:'" + mediaChannel + "',id:" + id
+                + ",command:'" + command + "'},'*')", null);
+        view.postDelayed(() -> {
+            if (webPlayer != view || id != mediaCommand) return;
+            view.evaluateJavascript("window.zenoMediaDone===" + id, result -> {
+                if (webPlayer != view || id != mediaCommand || "true".equals(result)) return;
+                if (canTap) tapPlayer(root.getWidth() / 2f, root.getHeight() / 2f);
+                else if (command.equals("stop")) onBackPressedFromStop();
+                else showProviderHint();
+            });
+        }, 450);
+    }
+
+    private void showProviderHint() {
+        Toast.makeText(this, "Използвай „Опции на плеъра“ за този плеър.", Toast.LENGTH_SHORT).show();
+    }
+
+    private void onBackPressedFromStop() {
+        closePlayer();
+        current = back.pop();
+        attach(current);
+    }
+
+    @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        if (webPlayer == null) return super.dispatchKeyEvent(event);
+        int key = event.getKeyCode();
+        boolean down = event.getAction() == KeyEvent.ACTION_DOWN;
+        boolean select = key == KeyEvent.KEYCODE_DPAD_CENTER || key == KeyEvent.KEYCODE_ENTER
+                || key == KeyEvent.KEYCODE_NUMPAD_ENTER;
+        boolean direction = key >= KeyEvent.KEYCODE_DPAD_UP && key <= KeyEvent.KEYCODE_DPAD_RIGHT;
+        if (mediaKey(event)) return true;
+        if (pointer != null && (direction || select)) {
+            if (down && direction) movePointer(key == KeyEvent.KEYCODE_DPAD_LEFT ? -18 : key == KeyEvent.KEYCODE_DPAD_RIGHT ? 18 : 0,
+                    key == KeyEvent.KEYCODE_DPAD_UP ? -18 : key == KeyEvent.KEYCODE_DPAD_DOWN ? 18 : 0);
+            if (!down && select) tapPlayer(pointerX, pointerY);
+            return true;
+        }
+        if (direction) {
+            boolean visible = playerControls.isShown();
+            if (down) showPlayerControls();
+            if (!visible || key == KeyEvent.KEYCODE_DPAD_UP || key == KeyEvent.KEYCODE_DPAD_DOWN) return true;
+        }
+        if (select && !playerControls.isShown()) {
+            if (!down && !event.isCanceled()) media("toggle");
+            return true;
+        }
+        if (select && down) showPlayerControls();
+        return super.dispatchKeyEvent(event);
+    }
+
+    private boolean mediaKey(KeyEvent event) {
+        int key = event.getKeyCode();
+        boolean down = event.getAction() == KeyEvent.ACTION_DOWN;
+        String command;
+        switch (key) {
+            case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE: command = "toggle"; break;
+            case KeyEvent.KEYCODE_MEDIA_PLAY: command = "play"; break;
+            case KeyEvent.KEYCODE_MEDIA_PAUSE: command = "pause"; break;
+            case KeyEvent.KEYCODE_MEDIA_STOP: command = "stop"; break;
+            case KeyEvent.KEYCODE_MEDIA_REWIND:
+            case KeyEvent.KEYCODE_MEDIA_SKIP_BACKWARD:
+            case KeyEvent.KEYCODE_MEDIA_STEP_BACKWARD: command = "rewind"; break;
+            case KeyEvent.KEYCODE_MEDIA_FAST_FORWARD:
+            case KeyEvent.KEYCODE_MEDIA_SKIP_FORWARD:
+            case KeyEvent.KEYCODE_MEDIA_STEP_FORWARD: command = "forward"; break;
+            default: command = null;
+        }
+        if (webPlayer != null && command != null) {
+            if (down && (event.getRepeatCount() == 0 || "rewind".equals(command) || "forward".equals(command))) media(command);
+            return true;
+        }
+        return false;
     }
 
     private void hideFullscreen() {
@@ -523,6 +755,16 @@ public final class MainActivity extends Activity {
     private void closePlayer() {
         hideFullscreen();
         if (webPlayer == null) return;
+        if (mediaSession != null) {
+            mediaSession.release();
+            mediaSession = null;
+        }
+        root.removeCallbacks(hideControls);
+        root.removeView(playerControls);
+        playerControls = null;
+        playControl = null;
+        if (pointer != null) root.removeView(pointer);
+        pointer = null;
         root.removeView(webPlayer);
         webPlayer.stopLoading();
         webPlayer.destroy();
@@ -531,6 +773,16 @@ public final class MainActivity extends Activity {
     }
 
     @Override public void onBackPressed() {
+        if (pointer != null) {
+            root.removeView(pointer);
+            pointer = null;
+            showPlayerControls();
+            return;
+        }
+        if (playerControls != null && playerControls.isShown()) {
+            hidePlayerControls();
+            return;
+        }
         if (fullscreen != null) {
             hideFullscreen();
             return;
@@ -545,12 +797,14 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onPause() {
+        if (mediaSession != null) mediaSession.setActive(false);
         if (webPlayer != null) webPlayer.onPause();
         super.onPause();
     }
 
     @Override protected void onResume() {
         super.onResume();
+        if (mediaSession != null) mediaSession.setActive(true);
         if (webPlayer != null) webPlayer.onResume();
     }
 

@@ -29,3 +29,16 @@ adb install -r ZenoPlay-TV.apk
 ```
 
 Open **ZenoPlay TV** from the TV's apps screen. Use the D-pad to browse, OK to select, and Back to return.
+
+## Playback with a TV remote
+
+- Press OK on the playback screen to start or toggle playback. Press any arrow to show the app controls, then use Left and Right to select a control.
+- The remote's Play/Pause, Stop, Rewind, and Fast Forward keys control supported embedded players. Rewind and Fast Forward seek by 10 seconds.
+- For a provider's own captions, audio, quality, or other controls, open **Опции на плеъра**. Move the cursor with the arrows, press OK to click, and press Back to leave cursor mode.
+- The Prime Video shortcut is controlled by the TV firmware. A TV button remapper can use it as a ZenoPlay TV shortcut if the firmware exposes the button.
+
+## GitHub updates
+
+Open **Обновявания** on the home screen to check for updates, control the startup check, or opt into prereleases. The updater checks the repository's published GitHub Releases and prompts before downloading a newer APK. Android asks for installation confirmation.
+
+To publish an update, increase both manifest version fields and attach the APK to a published release with a matching tag such as `v1.0.1`. Use `ZenoPlay-TV.apk` as the asset name and sign it with the same key as the installed app. Mark preview builds as prereleases. A source commit on `main` alone does not trigger an update.
