@@ -1,6 +1,9 @@
 package tv.zenoplay.client;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import org.json.JSONArray;
+import org.json.JSONObject;
 import android.content.Intent;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
@@ -588,6 +591,7 @@ public final class MainActivity extends Activity {
         playControl.setContentDescription("Пускане или пауза");
         addButton(playerControls, "+10 с", () -> media("forward"));
         addButton(playerControls, "■ Стоп", () -> media("stop"));
+        addButton(playerControls, "Качество", this::chooseQuality);
         addButton(playerControls, "Опции на плеъра", this::enablePointer);
         playerControls.setContentDescription(provider);
         for (int i = 0; i < playerControls.getChildCount(); i++) {
@@ -617,6 +621,82 @@ public final class MainActivity extends Activity {
         playerControls.setVisibility(View.GONE);
         if (fullscreen != null) fullscreen.requestFocus();
         else if (webPlayer != null) webPlayer.requestFocus();
+    }
+
+    private void chooseQuality() {
+        WebView view = webPlayer;
+        if (view == null) return;
+        if (!scriptReady) {
+            qualityFallback();
+            return;
+        }
+        int request = ++mediaCommand;
+        view.evaluateJavascript("window.zenoQuality=null;window.postMessage({channel:'" + mediaChannel
+                + "',id:" + request + ",command:'quality'},'*')", null);
+        view.postDelayed(() -> {
+            if (webPlayer != view || request != mediaCommand) return;
+            view.evaluateJavascript("window.zenoQuality", result -> {
+                if (webPlayer != view || request != mediaCommand) return;
+                try {
+                    JSONObject choice = new JSONObject(result);
+                    if (choice.optInt("id") != request) {
+                        qualityFallback();
+                        return;
+                    }
+                    if (choice.optBoolean("providerMenu")) {
+                        enablePointer();
+                        return;
+                    }
+                    showQualityChoices(view, choice);
+                } catch (org.json.JSONException failure) {
+                    qualityFallback();
+                }
+            });
+        }, 450);
+    }
+
+    private void showQualityChoices(WebView view, JSONObject choice) {
+        JSONArray levels = choice.optJSONArray("levels");
+        if (levels == null || levels.length() == 0 || levels.length() > 30) {
+            qualityFallback();
+            return;
+        }
+        java.util.ArrayList<String> labels = new java.util.ArrayList<>();
+        java.util.ArrayList<Integer> indices = new java.util.ArrayList<>();
+        int checked = -1;
+        for (int i = 0; i < levels.length(); i++) {
+            String label = levels.optString(i).trim();
+            if (label.isEmpty()) continue;
+            if (i == choice.optInt("selected", -1)) checked = labels.size();
+            labels.add(label.equalsIgnoreCase("auto") ? "Автоматично" : label);
+            indices.add(i);
+        }
+        if (labels.isEmpty()) {
+            qualityFallback();
+            return;
+        }
+        root.removeCallbacks(hideControls);
+        new AlertDialog.Builder(this).setTitle("Качество")
+                .setSingleChoiceItems(labels.toArray(new String[0]), checked, (dialog, selected) -> {
+                    dialog.dismiss();
+                    if (webPlayer != view) return;
+                    int request = ++mediaCommand;
+                    view.evaluateJavascript("window.postMessage({channel:'" + mediaChannel + "',id:" + request
+                            + ",command:'setQuality',frame:" + JSONObject.quote(choice.optString("frame"))
+                            + ",index:" + indices.get(selected) + "},'*')", null);
+                })
+                .setNegativeButton("Назад", null)
+                .setOnDismissListener(dialog -> { if (webPlayer == view) showPlayerControls(); })
+                .show();
+    }
+
+    private void qualityFallback() {
+        new AlertDialog.Builder(this).setTitle("Качество")
+                .setMessage("Плеърът не показва списък с качества. Ако видеото още не е започнало, пусни го и опитай отново.")
+                .setNegativeButton("Назад", null)
+                .setPositiveButton("Опции на плеъра", (dialog, which) -> {
+                    if (webPlayer != null) enablePointer();
+                }).show();
     }
 
     private void enablePointer() {
