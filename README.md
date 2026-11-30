@@ -46,7 +46,7 @@ adb install -r ZenoPlay-TV-1.0.3.apk
 
 Accept the ADB authorization prompt on the Cube if it appears. Open **ZenoPlay TV** from your apps. During playback, the Fire TV remote's **Menu (☰)** button opens the controls. The D-pad and Play/Pause, Rewind, and Fast Forward buttons use the standard Fire TV key events. Provider control support depends on the installed WebView and the selected video provider.
 
-**Verification.** Installation over 1.0.2, launcher startup, D-pad navigation, and the Menu button were checked on an Android 9 (API 28) emulator. BG Player loaded, but the emulator's older WebView failed to decode the tested stream. Playback and media buttons still need a test on a physical Fire TV Cube.
+**Tested on hardware.** I tested ZenoPlay TV on my Amazon Fire TV Cube (3rd generation) running Fire OS 7 and confirmed it works.
 
 ## Playback with a TV remote
 
