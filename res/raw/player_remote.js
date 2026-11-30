@@ -1,5 +1,40 @@
 (() => {
     const channel = '__CHANNEL__';
+    let resumeAt = __RESUME_AT__;
+    const resumeDuration = __RESUME_DURATION__;
+    let lastReport = 0;
+    function reportProgress(event) {
+        const v = event.target;
+        if (!(v instanceof HTMLVideoElement) || !Number.isFinite(v.duration) ||
+            v.duration < 60 || !v.getBoundingClientRect().width || v !== video()) return;
+        if (resumeAt !== 0) {
+            if (Math.abs(v.duration - resumeDuration) > Math.max(120, resumeDuration * 0.1)) return;
+            if (!v.seekable.length) return;
+            if (resumeAt === -1) {
+                v.currentTime = v.seekable.start(0);
+                resumeAt = 0;
+            }
+            for (let i = 0; resumeAt > 0 && i < v.seekable.length; i++) {
+                if (resumeAt >= v.seekable.start(i) && resumeAt < v.seekable.end(i) && resumeAt < v.duration - 10) {
+                    v.currentTime = resumeAt;
+                    resumeAt = 0;
+                    break;
+                }
+            }
+            if (resumeAt > 0) return;
+        }
+        const now = Date.now();
+        if (event.type === 'timeupdate' && now - lastReport < 2000) return;
+        lastReport = now;
+        window.top.postMessage({channel, progress: {
+            position: Math.floor(v.currentTime), duration: Math.floor(v.duration), ended: v.ended
+        }}, '*');
+    }
+    if (window !== window.top) {
+        for (const type of ['playing', 'timeupdate', 'seeked', 'pause', 'ended']) {
+            document.addEventListener(type, reportProgress, true);
+        }
+    }
     const frame = Math.random().toString(36).slice(2);
     function jwQuality() {
         if (typeof window.jwplayer !== 'function') return null;
@@ -96,6 +131,9 @@
         window.addEventListener('message', event => {
             if (!event.data || event.data.channel !== channel) return;
             if (event.data.quality) window.zenoQuality = event.data.quality;
+            if (event.data.progress && window.zenoProgress) {
+                window.zenoProgress.postMessage(JSON.stringify(event.data.progress));
+            }
             if (Number.isInteger(event.data.done)) {
                 window.zenoMediaDone = Math.max(window.zenoMediaDone, event.data.done);
             }

@@ -535,16 +535,71 @@ public final class MainActivity extends Activity {
             if (players.isEmpty()) content.addView(label("Няма налични плеъри за това заглавие.", 19, MUTED, false));
             for (ZenoSite.Item player : players) {
                 String language = player.subtitle.equals("bg") ? "  ·  БГ" : "";
-                addButton(content, "▶  " + player.title + language, () -> play(player));
+                addButton(content, "▶  " + player.title + language, () -> offerResume(movie, player));
             }
             if (autoPlay && !players.isEmpty() && current == screen) {
                 content.requestFocus();
-                play(players.get(0));
+                offerResume(movie, players.get(0));
             }
         });
     }
 
-    private void play(ZenoSite.Item player) {
+    private void offerResume(ZenoSite.Item title, ZenoSite.Item player) {
+        if (!supportsProgress()) {
+            play(title, player, 0, 0);
+            return;
+        }
+        android.content.SharedPreferences history = getSharedPreferences("playback", MODE_PRIVATE);
+        long position = history.getLong(title.url, 0);
+        long duration = history.getLong(title.url + "#duration", 0);
+        if (position < 15 || duration - position <= 20) {
+            play(title, player, 0, 0);
+            return;
+        }
+        String time = String.format(java.util.Locale.ROOT, "%d:%02d:%02d", position / 3600,
+                position / 60 % 60, position % 60);
+        new AlertDialog.Builder(this).setTitle(title.title)
+                .setItems(new String[]{"Продължи от " + time, "Отначало"}, (dialog, option) -> {
+                    if (option == 1) history.edit().remove(title.url).remove(title.url + "#duration").apply();
+                    play(title, player, option == 0 ? position : -1, duration);
+                })
+                .setNegativeButton("Назад", null).show();
+    }
+
+    private boolean supportsProgress() {
+        try {
+            return WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
+                    && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER);
+        } catch (RuntimeException | LinkageError unsupported) {
+            return false;
+        }
+    }
+
+    private void registerProgress(WebView view, String key) {
+        WebViewCompat.addWebMessageListener(view, "zenoProgress", Collections.singleton("https://zenoplay.to"),
+                (source, message, origin, mainFrame, reply) -> {
+                    if (!mainFrame || source != webPlayer
+                            || !"https://zenoplay.to".equals(origin.toString())) return;
+                    try {
+                        String payload = message.getData();
+                        if (payload == null || payload.length() > 200) return;
+                        JSONObject progress = new JSONObject(payload);
+                        long position = progress.optLong("position", -1);
+                        long duration = progress.optLong("duration", 0);
+                        if (position < 0 || duration < 60 || duration > 172800 || position > duration) return;
+                        android.content.SharedPreferences history = getSharedPreferences("playback", MODE_PRIVATE);
+                        if (progress.optBoolean("ended") || position >= duration - 20) {
+                            history.edit().remove(key).remove(key + "#duration").apply();
+                        } else if (position >= 15) {
+                            history.edit().putLong(key, position).putLong(key + "#duration", duration).apply();
+                        }
+                    } catch (org.json.JSONException ignored) {
+                        // Ignore malformed player messages.
+                    }
+                });
+    }
+
+    private void play(ZenoSite.Item title, ZenoSite.Item player, long resumeAt, long resumeDuration) {
         webPlayer = new WebView(this);
         WebView view = webPlayer;
         view.setBackgroundColor(Color.BLACK);
@@ -560,9 +615,18 @@ public final class MainActivity extends Activity {
         mediaChannel = UUID.randomUUID().toString();
         String script;
         try (Scanner scanner = new Scanner(getResources().openRawResource(R.raw.player_remote), "UTF-8")) {
-            script = scanner.useDelimiter("\\A").next().replace("__CHANNEL__", mediaChannel);
+            script = scanner.useDelimiter("\\A").next().replace("__CHANNEL__", mediaChannel)
+                    .replace("__RESUME_AT__", Long.toString(resumeAt))
+                    .replace("__RESUME_DURATION__", Long.toString(resumeDuration));
         }
         scriptReady = registerPlayerScript(view, script);
+        if (scriptReady && supportsProgress()) {
+            try {
+                registerProgress(view, title.url);
+            } catch (RuntimeException | LinkageError unsupported) {
+                android.util.Log.w("ZenoPlay", "Playback progress bridge unavailable", unsupported);
+            }
+        }
         view.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView source, WebResourceRequest request) {
                 return request.isForMainFrame() || !ZenoSite.https(request.getUrl().toString());

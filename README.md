@@ -4,6 +4,7 @@ ZenoPlay TV is an Android TV and Google TV app for browsing the live [ZenoPlay c
 
 - Browse movies and series in a poster grid, or explore genres and collections. Use **Филми по години** or **Сериали по години** to browse by the year shown under each poster.
 - Search by title and open series by season and episode.
+- Resume a previously watched title or start it from the beginning. Progress is stored on the TV for supported embedded players.
 - Choose a ZenoPlay provider on the detail screen and open its player full-screen. Playback and player controls depend on the provider.
 
 ## Tested on a TV
