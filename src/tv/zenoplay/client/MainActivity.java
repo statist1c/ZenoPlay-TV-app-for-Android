@@ -354,20 +354,21 @@ public final class MainActivity extends Activity {
             for (int i = 0; i < years.size(); i++) {
                 if (i % 4 == 0) line = categoryRow(content);
                 String year = years.get(i);
-                categoryTile(line, year, () -> yearCatalog(movies, year, ZenoSite.ROOT + "year/" + year + "/"));
+                categoryTile(line, year, () -> yearCatalog(movies, year, null));
             }
         });
     }
 
-    private void yearCatalog(boolean movies, String year, String url) {
+    private void yearCatalog(boolean movies, String year, ZenoSite.YearPage previous) {
         String title = (movies ? "Филми" : "Сериали") + " · " + year;
         LinearLayout shell = shell(title, false);
         LinearLayout content = content(shell);
         show(shell);
-        load(content, () -> ZenoSite.titlesByYear(year, movies ? "/movie/" : "/tv-show/", url), page -> {
+        int pageSize = posterColumns() * 4;
+        load(content, () -> ZenoSite.titlesByYear(year, movies ? "/movie/" : "/tv-show/", previous, pageSize), page -> {
             grid(content, page.items);
             if (page.items.isEmpty()) content.addView(label("Няма намерени заглавия.", 19, MUTED, false));
-            if (!page.next.isEmpty()) addButton(content, "Следваща ›", () -> yearCatalog(movies, year, page.next));
+            if (page.hasNext()) addButton(content, "Следваща ›", () -> yearCatalog(movies, year, page));
         });
     }
 
@@ -407,17 +408,27 @@ public final class MainActivity extends Activity {
         input.requestFocus();
     }
 
+    private int posterColumns() {
+        int width = getResources().getDisplayMetrics().widthPixels - dp(70);
+        return Math.max(3, Math.min(8, width / dp(128)));
+    }
+
     private void grid(LinearLayout content, List<ZenoSite.Item> items) {
         int width = getResources().getDisplayMetrics().widthPixels - dp(70);
-        int columns = Math.max(3, Math.min(8, width / dp(128)));
+        int columns = posterColumns();
         int cardWidth = width / columns;
+        int rowsLeft = (items.size() + columns - 1) / columns;
+        int rowEnd = 0;
         LinearLayout line = null;
         for (int i = 0; i < items.size(); i++) {
             ZenoSite.Item item = items.get(i);
-            if (i % columns == 0) {
+            if (i == rowEnd) {
+                int remaining = items.size() - i;
+                rowEnd += (remaining + rowsLeft - 1) / rowsLeft;
+                rowsLeft--;
                 line = row();
-                line.setGravity(Gravity.TOP);
-                content.addView(line);
+                line.setGravity(Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+                content.addView(line, new LinearLayout.LayoutParams(-1, -2));
             }
             LinearLayout card = column();
             card.setPadding(dp(5), dp(5), dp(5), dp(6));

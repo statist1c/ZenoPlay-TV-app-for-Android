@@ -3,6 +3,41 @@
     let resumeAt = __RESUME_AT__;
     const resumeDuration = __RESUME_DURATION__;
     let lastReport = 0;
+    let autoplayPending = window !== window.top;
+    let autoplayTimer;
+    let attemptedVideo;
+    let attemptedButton;
+    const autoplayDeadline = Date.now() + 18000;
+
+    function stopAutoplay() {
+        autoplayPending = false;
+        window.clearInterval(autoplayTimer);
+    }
+
+    function tryAutoplay() {
+        if (!autoplayPending) return;
+        if (Date.now() >= autoplayDeadline) {
+            stopAutoplay();
+            return;
+        }
+        const v = video();
+        if (v && !v.paused && !v.ended) {
+            stopAutoplay();
+            return;
+        }
+        if (v && v.currentSrc && attemptedVideo !== v) {
+            attemptedVideo = v;
+            v.play().then(stopAutoplay, () => {});
+            return;
+        }
+        const button = document.querySelector('.jw-display-icon-container .jw-icon-display, ' +
+            '.vjs-big-play-button, .plyr__control--overlaid, button[aria-label="Play" i]');
+        if (button && !attemptedButton && button.getClientRects().length &&
+            (!v || !v.currentSrc || v.readyState >= 2)) {
+            attemptedButton = button;
+            button.click();
+        }
+    }
     function reportProgress(event) {
         const v = event.target;
         if (!(v instanceof HTMLVideoElement) || !Number.isFinite(v.duration) ||
@@ -31,9 +66,13 @@
         }}, '*');
     }
     if (window !== window.top) {
-        for (const type of ['playing', 'timeupdate', 'seeked', 'pause', 'ended']) {
+        for (const type of ['loadedmetadata', 'canplay', 'playing', 'timeupdate', 'seeked', 'pause', 'ended']) {
             document.addEventListener(type, reportProgress, true);
         }
+        for (const type of ['loadedmetadata', 'canplay', 'playing']) {
+            document.addEventListener(type, tryAutoplay, true);
+        }
+        autoplayTimer = window.setInterval(tryAutoplay, 500);
     }
     const frame = Math.random().toString(36).slice(2);
     function jwQuality() {
@@ -70,6 +109,8 @@
         const data = event.data;
         if (!data || data.channel !== channel ||
             (event.source !== window.parent && event.source !== window)) return;
+        if (data.command === 'play' || data.command === 'toggle' ||
+            data.command === 'pause' || data.command === 'stop') stopAutoplay();
         if (data.command === 'quality' || data.command === 'setQuality') {
             const quality = jwQuality();
             if (data.command === 'setQuality' && data.frame === frame && quality &&

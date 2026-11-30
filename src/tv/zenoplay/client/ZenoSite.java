@@ -102,31 +102,43 @@ final class ZenoSite {
 
     static final class YearPage {
         final List<Item> items;
+        final List<Item> carry;
         final String next;
+        final Set<String> visited;
+        final Set<String> seen;
 
-        YearPage(List<Item> items, String next) {
+        private YearPage(List<Item> items, List<Item> carry, String next,
+                         Set<String> visited, Set<String> seen) {
             this.items = items;
+            this.carry = carry;
             this.next = next;
+            this.visited = visited;
+            this.seen = seen;
         }
+
+        boolean hasNext() { return !carry.isEmpty(); }
     }
 
-    static YearPage titlesByYear(String year, String type, String url) throws IOException {
+    static YearPage titlesByYear(String year, String type, YearPage previous, int pageSize) throws IOException {
         String archive = ROOT + "year/" + year + "/";
-        Set<String> visited = new HashSet<>();
-        while (url.startsWith(archive) && visited.add(url)) {
+        String url = previous == null ? archive : previous.next;
+        Set<String> visited = previous == null ? new HashSet<>() : new HashSet<>(previous.visited);
+        Set<String> seen = previous == null ? new HashSet<>() : new HashSet<>(previous.seen);
+        List<Item> collected = previous == null ? new ArrayList<>() : new ArrayList<>(previous.carry);
+        // One extra match tells the caller whether a next page really exists.
+        while (collected.size() <= pageSize && url.startsWith(archive) && visited.add(url)) {
             Document page = open(url);
-            List<Item> items = new ArrayList<>();
             for (Item item : cards(page.selectFirst("main"))) {
-                if (year.equals(item.subtitle) && URI.create(item.url).getPath().startsWith(type)) {
-                    items.add(item);
+                if (year.equals(item.subtitle) && URI.create(item.url).getPath().startsWith(type)
+                        && seen.add(item.url)) {
+                    collected.add(item);
                 }
             }
-            String next = attr(page, "a.next.page-numbers, link[rel=next]", "abs:href");
-            if (!next.startsWith(archive) || visited.contains(next)) next = "";
-            if (!items.isEmpty() || next.isEmpty()) return new YearPage(items, next);
-            url = next;
+            url = attr(page, "a.next.page-numbers, link[rel=next]", "abs:href");
         }
-        return new YearPage(Collections.emptyList(), "");
+        int split = Math.min(pageSize, collected.size());
+        return new YearPage(new ArrayList<>(collected.subList(0, split)),
+                new ArrayList<>(collected.subList(split, collected.size())), url, visited, seen);
     }
 
     static List<Item> genres(Document page) {
