@@ -34,6 +34,17 @@ adb install -r ZenoPlay-TV.apk
 
 Open **ZenoPlay TV** from the TV's apps screen. Use the D-pad to browse, OK to select, and Back to return.
 
+## Amazon Fire TV Cube (3rd generation)
+
+The same APK supports the Android 9 (API 28) baseline used by Fire OS 7. To sideload over the local network, enable ADB Debugging under **Settings → My Fire TV → Developer Options**, then connect and install from your computer.
+
+```powershell
+adb connect <cube-ip>:5555
+adb install -r ZenoPlay-TV-1.0.3.apk
+```
+
+Accept the ADB authorization prompt on the Cube if it appears. Open **ZenoPlay TV** from your apps. During playback, the Fire TV remote's **Menu (☰)** button opens the controls. The D-pad and Play/Pause, Rewind, and Fast Forward buttons use the standard Fire TV key events. Provider control support depends on the installed WebView and the selected video provider.
+
 ## Playback with a TV remote
 
 - Press OK on the playback screen to start or toggle playback. Press any arrow to show the app controls, then use Left and Right to select a control.

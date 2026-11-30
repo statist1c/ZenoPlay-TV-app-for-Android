@@ -557,6 +557,12 @@ public final class MainActivity extends Activity {
         view.getSettings().setAllowContentAccess(false);
         view.getSettings().setJavaScriptCanOpenWindowsAutomatically(false);
         CookieManager.getInstance().setAcceptThirdPartyCookies(view, true);
+        mediaChannel = UUID.randomUUID().toString();
+        String script;
+        try (Scanner scanner = new Scanner(getResources().openRawResource(R.raw.player_remote), "UTF-8")) {
+            script = scanner.useDelimiter("\\A").next().replace("__CHANNEL__", mediaChannel);
+        }
+        scriptReady = registerPlayerScript(view, script);
         view.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView source, WebResourceRequest request) {
                 return request.isForMainFrame() || !ZenoSite.https(request.getUrl().toString());
@@ -586,17 +592,20 @@ public final class MainActivity extends Activity {
                 + "<style>html,body{height:100%;margin:0;background:#000}iframe{display:block;width:100%;height:100%;border:0}</style>"
                 + "<iframe tabindex='0' title='Video player' src=\"" + TextUtils.htmlEncode(player.url)
                 + "\" referrerpolicy='origin' allow='autoplay; encrypted-media; fullscreen; picture-in-picture' allowfullscreen></iframe>";
-        mediaChannel = UUID.randomUUID().toString();
-        scriptReady = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT);
-        if (scriptReady) {
-            try (Scanner scanner = new Scanner(getResources().openRawResource(R.raw.player_remote), "UTF-8")) {
-                String script = scanner.useDelimiter("\\A").next().replace("__CHANNEL__", mediaChannel);
-                WebViewCompat.addDocumentStartJavaScript(view, script, Collections.singleton("*"));
-            }
-        }
         createPlayerControls(player.title);
         startMediaSession();
         view.loadDataWithBaseURL(ZenoSite.ROOT, html, "text/html", "UTF-8", null);
+    }
+
+    private boolean registerPlayerScript(WebView view, String script) {
+        try {
+            if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return false;
+            WebViewCompat.addDocumentStartJavaScript(view, script, Collections.singleton("*"));
+            return true;
+        } catch (RuntimeException | LinkageError unsupported) {
+            android.util.Log.w("ZenoPlay", "WebView document-start controls unavailable", unsupported);
+            return false;
+        }
     }
 
     @SuppressWarnings("deprecation")
@@ -820,6 +829,16 @@ public final class MainActivity extends Activity {
                 || key == KeyEvent.KEYCODE_NUMPAD_ENTER;
         boolean direction = key >= KeyEvent.KEYCODE_DPAD_UP && key <= KeyEvent.KEYCODE_DPAD_RIGHT;
         if (mediaKey(event)) return true;
+        if (key == KeyEvent.KEYCODE_MENU) {
+            if (down && event.getRepeatCount() == 0) {
+                if (pointer != null) {
+                    root.removeView(pointer);
+                    pointer = null;
+                }
+                showPlayerControls();
+            }
+            return true;
+        }
         if (pointer != null && (direction || select)) {
             if (down && direction) movePointer(key == KeyEvent.KEYCODE_DPAD_LEFT ? -18 : key == KeyEvent.KEYCODE_DPAD_RIGHT ? 18 : 0,
                     key == KeyEvent.KEYCODE_DPAD_UP ? -18 : key == KeyEvent.KEYCODE_DPAD_DOWN ? 18 : 0);
@@ -920,6 +939,10 @@ public final class MainActivity extends Activity {
 
     @Override protected void onPause() {
         if (mediaSession != null) mediaSession.setActive(false);
+        if (webPlayer != null && scriptReady) {
+            webPlayer.evaluateJavascript("window.postMessage({channel:'" + mediaChannel + "',id:"
+                    + (++mediaCommand) + ",command:'pause'},'*')", null);
+        }
         if (webPlayer != null) webPlayer.onPause();
         super.onPause();
     }
