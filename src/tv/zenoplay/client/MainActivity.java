@@ -203,6 +203,7 @@ public final class MainActivity extends Activity {
         if (nav && title.equals("Начало")) {
             LinearLayout heading = row();
             heading.addView(titleView, new LinearLayout.LayoutParams(0, -2, 1));
+            addButton(heading, "ТОП Заглавия", this::topYears);
             addButton(heading, "Филми по години", () -> years(true));
             addButton(heading, "Сериали по години", () -> years(false));
             addButton(heading, "Обновявания", () -> updates.settings());
@@ -388,6 +389,94 @@ public final class MainActivity extends Activity {
         });
     }
 
+    private void topYears() {
+        LinearLayout shell = shell("ТОП Заглавия", false);
+        LinearLayout content = content(shell);
+        show(shell);
+        int currentYear = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR);
+        load(content, ZenoSite::years, years -> {
+            LinearLayout line = null;
+            int index = 0;
+            for (String year : years) {
+                if (Integer.parseInt(year) > currentYear) continue;
+                if (index++ % 4 == 0) line = categoryRow(content);
+                categoryTile(line, year, () -> topMovies(year));
+            }
+        });
+    }
+
+    private void topMovies(String year) {
+        LinearLayout shell = shell("ТОП Заглавия · " + year, false);
+        shell.addView(label("TMDB · Популярност и зрителски оценки", 14, MUTED, false));
+        LinearLayout content = content(shell);
+        show(shell);
+        load(content, () -> ZenoSite.topMovies(year), items -> {
+            if (items.isEmpty()) {
+                content.addView(label("Няма намерени съвпадения в ZenoPlay за тази година.", 17, MUTED, false));
+            } else {
+                grid(content, items);
+            }
+        });
+    }
+
+    private java.util.ArrayList<String> recentSearches() {
+        java.util.ArrayList<String> terms = new java.util.ArrayList<>();
+        String stored = getSharedPreferences("search", MODE_PRIVATE).getString("recent", "[]");
+        try {
+            JSONArray array = new JSONArray(stored);
+            for (int i = 0; i < Math.min(array.length(), 20); i++) {
+                String term = array.optString(i);
+                if (!term.isEmpty()) terms.add(term);
+            }
+        } catch (org.json.JSONException ignored) {
+            // Recover from invalid local history.
+        }
+        return terms;
+    }
+
+    private void rememberSearch(String query) {
+        java.util.ArrayList<String> terms = recentSearches();
+        terms.removeIf(query::equalsIgnoreCase);
+        terms.add(0, query);
+        JSONArray array = new JSONArray(terms.subList(0, Math.min(20, terms.size())));
+        getSharedPreferences("search", MODE_PRIVATE).edit().putString("recent", array.toString()).apply();
+    }
+
+    private void showRecentSearches(LinearLayout line, EditText input, Runnable submit) {
+        line.removeAllViews();
+        java.util.ArrayList<String> terms = recentSearches();
+        if (terms.isEmpty()) return;
+        TextView more = button("...", () -> new AlertDialog.Builder(this).setTitle("Последни търсения")
+                .setItems(terms.toArray(new String[0]), (dialog, position) -> {
+                    input.setText(terms.get(position));
+                    submit.run();
+                }).setNegativeButton("Назад", null).show());
+        more.setContentDescription("Всички последни търсения");
+        more.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
+        int gap = dp(6);
+        int available = getResources().getDisplayMetrics().widthPixels - 2 * dp(35)
+                - more.getMeasuredWidth() - gap;
+        for (int i = 0; i < Math.min(10, terms.size()); i++) {
+            String term = terms.get(i);
+            TextView chip = button(term, () -> {
+                input.setText(term);
+                submit.run();
+            });
+            chip.setTextSize(13);
+            chip.setPadding(dp(9), dp(6), dp(9), dp(6));
+            chip.setSingleLine(true);
+            chip.setEllipsize(TextUtils.TruncateAt.END);
+            chip.setMaxWidth(dp(155));
+            chip.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
+            if (chip.getMeasuredWidth() + gap > available) break;
+            available -= chip.getMeasuredWidth() + gap;
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, -2);
+            params.setMarginEnd(gap);
+            line.addView(chip, params);
+        }
+        line.addView(more);
+    }
+
     private void search() {
         LinearLayout shell = shell("Търсене", true);
         EditText input = new EditText(this);
@@ -399,6 +488,9 @@ public final class MainActivity extends Activity {
         LinearLayout form = row();
         form.addView(input, new LinearLayout.LayoutParams(0, -2, 1));
         shell.addView(form);
+        LinearLayout recent = row();
+        recent.setBaselineAligned(false);
+        shell.addView(recent, new LinearLayout.LayoutParams(-1, -2));
         LinearLayout content = content(shell);
         Runnable submit = () -> {
             String query = input.getText().toString().trim();
@@ -408,16 +500,22 @@ public final class MainActivity extends Activity {
             }
             ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE))
                     .hideSoftInputFromWindow(input.getWindowToken(), 0);
+            rememberSearch(query);
             form.getChildAt(1).requestFocus();
             load(content, () -> ZenoSite.open(ZenoSite.search(query)),
                     page -> renderCatalog(content, "Търсене · " + query, page));
         };
-        addButton(form, "Търси", submit);
+        Runnable search = () -> {
+            submit.run();
+            showRecentSearches(recent, input, () -> form.getChildAt(1).performClick());
+        };
+        addButton(form, "Търси", search);
+        showRecentSearches(recent, input, search);
         input.setId(View.generateViewId());
         form.getChildAt(1).setNextFocusLeftId(input.getId());
         input.setOnEditorActionListener((view, action, event) -> {
             if (action != EditorInfo.IME_ACTION_SEARCH) return false;
-            submit.run();
+            search.run();
             return true;
         });
         show(shell);

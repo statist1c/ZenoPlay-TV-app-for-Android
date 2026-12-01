@@ -141,6 +141,43 @@ final class ZenoSite {
                 new ArrayList<>(collected.subList(split, collected.size())), url, visited, seen);
     }
 
+    static List<Item> topMovies(String year) throws IOException {
+        if (!year.matches("[0-9]{4}")) throw new IOException("Invalid year");
+        java.util.Map<String, Item> byTitle = new java.util.HashMap<>();
+        java.util.Map<String, Item> byPoster = new java.util.HashMap<>();
+        for (Item item : titlesByYear(year, "/movie/", null, Integer.MAX_VALUE).items) {
+            byTitle.putIfAbsent(titleKey(item.title), item);
+            if (!item.image.isEmpty()) byPoster.putIfAbsent(posterKey(item.image), item);
+        }
+        List<Item> ranked = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        for (int page = 1; page <= 4 && ranked.size() < 24; page++) {
+            Document chart = Jsoup.connect("https://www.themoviedb.org/discover/movie/items")
+                    .userAgent("ZenoPlayTV").timeout(10000).header("X-Requested-With", "XMLHttpRequest")
+                    .data("sort_by", "popularity.desc", "release_date.gte", year + "-01-01",
+                            "release_date.lte", year + "-12-31", "vote_average.gte", "6",
+                            "vote_count.gte", "30", "language", "bg-BG", "page", Integer.toString(page))
+                    .post();
+            for (Element card : chart.select(".media-card-list .media-list-results > div[data-object-id]")) {
+                String poster = attr(card, "img.poster", "src");
+                Item item = poster.isEmpty() ? null : byPoster.get(posterKey(poster));
+                if (item == null) item = byTitle.get(titleKey(text(card, "h2")));
+                if (item != null && seen.add(item.url)) ranked.add(item);
+                if (ranked.size() == 24) break;
+            }
+            if (chart.selectFirst("a[data-next-page]") == null) break;
+        }
+        return ranked;
+    }
+
+    private static String titleKey(String title) {
+        return title.toLowerCase(java.util.Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]+", "");
+    }
+
+    private static String posterKey(String url) {
+        return url.substring(url.lastIndexOf('/') + 1).toLowerCase(java.util.Locale.ROOT);
+    }
+
     static List<Item> genres(Document page) {
         List<Item> genres = new ArrayList<>();
         Set<String> seen = new HashSet<>();
