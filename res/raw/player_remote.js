@@ -3,6 +3,41 @@
     let resumeAt = __RESUME_AT__;
     const resumeDuration = __RESUME_DURATION__;
     let lastReport = 0;
+    let watchedVideo;
+    let lastPosition = 0;
+    let lastAdvance = 0;
+    let sawPlayback = false;
+    let reportedStall = false;
+
+    function watchPlayback() {
+        const v = video();
+        const now = Date.now();
+        if (v !== watchedVideo) {
+            watchedVideo = v;
+            lastPosition = v ? v.currentTime : 0;
+            lastAdvance = now;
+            sawPlayback = false;
+            reportedStall = false;
+            return;
+        }
+        if (!v || !Number.isFinite(v.duration) || v.duration < 60) return;
+        if (v.currentTime !== lastPosition) {
+            lastPosition = v.currentTime;
+            lastAdvance = now;
+            if (!v.paused && !v.seeking && v.currentTime > 2) sawPlayback = true;
+        }
+        if (document.hidden || v.seeking || v.ended || v.duration - v.currentTime <= 20 ||
+            (v.paused && !v.error)) {
+            lastAdvance = now;
+            return;
+        }
+        if (sawPlayback && !reportedStall && now - lastAdvance >= 20000) {
+            reportedStall = true;
+            window.top.postMessage({channel, progress: {
+                position: Math.floor(v.currentTime), duration: Math.floor(v.duration), stalled: true
+            }}, '*');
+        }
+    }
     let autoplayPending = window !== window.top;
     let autoplayTimer;
     let attemptedVideo;
@@ -73,6 +108,7 @@
             document.addEventListener(type, tryAutoplay, true);
         }
         autoplayTimer = window.setInterval(tryAutoplay, 500);
+        window.setInterval(watchPlayback, 4000);
     }
     const frame = Math.random().toString(36).slice(2);
     function jwQuality() {
@@ -109,6 +145,7 @@
         const data = event.data;
         if (!data || data.channel !== channel ||
             (event.source !== window.parent && event.source !== window)) return;
+        lastAdvance = Date.now();
         if (data.command === 'play' || data.command === 'toggle' ||
             data.command === 'pause' || data.command === 'stop') stopAutoplay();
         if (data.command === 'quality' || data.command === 'setQuality') {

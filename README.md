@@ -55,6 +55,7 @@ Accept the ADB authorization prompt on the Cube if it appears. Open **ZenoPlay T
 - Press OK on the playback screen to start or toggle playback. Press any arrow to show the app controls, then use Left and Right to select a control.
 - The remote's Play/Pause, Stop, Rewind, and Fast Forward keys control supported embedded players. Rewind and Fast Forward seek by 10 seconds.
 - Choose **Качество** in the top playback bar to see the resolutions reported by a supported player. For some providers, the button opens their own quality menu.
+- If playback freezes, supported players attempt one automatic reload from the last reported position. Use **↻** in the control bar to reload manually, including when audio cuts out.
 - For a provider's own captions, audio, quality, or other controls, open **Опции на плеъра**. Move the cursor with the arrows, press OK to click, and press Back to leave cursor mode.
 - The Prime Video shortcut is controlled by the TV firmware. A TV button remapper can use it as a ZenoPlay TV shortcut if the firmware exposes the button.
 

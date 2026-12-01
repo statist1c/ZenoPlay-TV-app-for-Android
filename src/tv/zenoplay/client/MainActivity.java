@@ -80,6 +80,9 @@ public final class MainActivity extends Activity {
     private int mediaCommand;
     private boolean scriptReady;
     private boolean trailerPlayer;
+    private String playbackProvider, playbackKey, playbackUrl;
+    private long playbackPosition, playbackDuration;
+    private boolean automaticRecoveryUsed;
     private final Runnable hideControls = this::hidePlayerControls;
     private Updates updates;
     private static final int LOAD_TAG = 0x7f0f0001;
@@ -813,6 +816,17 @@ public final class MainActivity extends Activity {
                         long position = progress.optLong("position", -1);
                         long duration = progress.optLong("duration", 0);
                         if (position < 0 || duration < 60 || duration > 172800 || position > duration) return;
+                        playbackPosition = position;
+                        playbackDuration = duration;
+                        if (progress.optBoolean("stalled")) {
+                            if (!automaticRecoveryUsed && hasWindowFocus() && !isFinishing() && position > 0) {
+                                automaticRecoveryUsed = true;
+                                root.post(() -> {
+                                    if (source == webPlayer && hasWindowFocus() && !isFinishing()) restartPlayback();
+                                });
+                            }
+                            return;
+                        }
                         android.content.SharedPreferences history = getSharedPreferences("playback", MODE_PRIVATE);
                         if (progress.optBoolean("ended") || position >= duration - 20) {
                             history.edit().remove(key).remove(key + "#duration").apply();
@@ -826,11 +840,17 @@ public final class MainActivity extends Activity {
     }
 
     private void play(ZenoSite.Item title, ZenoSite.Item player, long resumeAt, long resumeDuration) {
+        automaticRecoveryUsed = false;
         showPlayer(player.title, title.url, resumeAt, resumeDuration, player.url);
     }
 
     private void showPlayer(String provider, String progressKey, long resumeAt, long resumeDuration, String sourceUrl) {
         trailerPlayer = progressKey == null;
+        playbackProvider = provider;
+        playbackKey = progressKey;
+        playbackUrl = sourceUrl;
+        playbackPosition = Math.max(0, resumeAt);
+        playbackDuration = resumeDuration;
         webPlayer = new WebView(this);
         WebView view = webPlayer;
         view.setBackgroundColor(Color.BLACK);
@@ -934,6 +954,18 @@ public final class MainActivity extends Activity {
         mediaSession.setActive(true);
     }
 
+    private void restartPlayback() {
+        if (webPlayer == null || trailerPlayer || back.isEmpty()) return;
+        long position = playbackPosition;
+        long duration = playbackDuration;
+        closePlayer();
+        current = back.pop();
+        attach(current);
+        showPlayer(playbackProvider, playbackKey,
+                position < duration - 10 ? position : 0, duration, playbackUrl);
+        Toast.makeText(this, "Плеърът се презарежда…", Toast.LENGTH_SHORT).show();
+    }
+
     private void createPlayerControls(String provider) {
         playerControls = row();
         playerControls.setGravity(Gravity.CENTER);
@@ -945,7 +977,11 @@ public final class MainActivity extends Activity {
         playControl.setContentDescription("Пускане или пауза");
         addButton(playerControls, "+10 с", () -> media("forward"));
         addButton(playerControls, "■ Стоп", () -> media("stop"));
-        if (!trailerPlayer) addButton(playerControls, "Качество", this::chooseQuality);
+        if (!trailerPlayer) {
+            addButton(playerControls, "Качество", this::chooseQuality);
+            addButton(playerControls, "↻", this::restartPlayback);
+            playerControls.getChildAt(playerControls.getChildCount() - 1).setContentDescription("Презареди плеъра");
+        }
         addButton(playerControls, "Опции на плеъра", this::enablePointer);
         playerControls.setContentDescription(provider);
         for (int i = 0; i < playerControls.getChildCount(); i++) {
