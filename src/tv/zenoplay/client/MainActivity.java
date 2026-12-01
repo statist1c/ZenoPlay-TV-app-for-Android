@@ -5,6 +5,9 @@ import android.app.AlertDialog;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import android.content.Intent;
+import android.content.ActivityNotFoundException;
+import android.net.Uri;
+import android.widget.HorizontalScrollView;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
 import android.graphics.Bitmap;
@@ -191,6 +194,7 @@ public final class MainActivity extends Activity {
             addButton(bar, "Колекции", () -> catalog("Колекции", ZenoSite.ROOT + "collections/"));
             addButton(bar, "Търсене", this::search);
         } else if (current != null) {
+            addButton(bar, "Начало", this::goHome);
             addButton(bar, "‹ Назад", this::onBackPressed);
         }
         container.addView(bar);
@@ -275,6 +279,18 @@ public final class MainActivity extends Activity {
         view.setId(View.generateViewId());
         body(shell, view);
         return view;
+    }
+
+    private void goHome() {
+        Screen home = back.peekLast();
+        back.clear();
+        if (home != null) {
+            current = home;
+            attach(home);
+        } else {
+            current = null;
+            catalog("Начало", ZenoSite.ROOT);
+        }
     }
 
     private void catalog(String title, String url) {
@@ -492,7 +508,9 @@ public final class MainActivity extends Activity {
             LinearLayout hero = row();
             hero.setGravity(Gravity.TOP);
             String image = item.image.isEmpty() ? ZenoSite.attr(page, "meta[property=og:image]", "content") : item.image;
-            hero.addView(poster(image), new LinearLayout.LayoutParams(dp(135), dp(203)));
+            LinearLayout posterColumn = column();
+            hero.addView(posterColumn, new LinearLayout.LayoutParams(dp(155), -2));
+            posterColumn.addView(poster(image), new LinearLayout.LayoutParams(dp(135), dp(203)));
             LinearLayout info = column();
             info.setPadding(dp(20), 0, 0, 0);
             hero.addView(info, new LinearLayout.LayoutParams(0, -2, 1));
@@ -504,30 +522,99 @@ public final class MainActivity extends Activity {
                 summary.setPadding(0, dp(8), 0, dp(12));
                 info.addView(summary);
             }
-            if (page.selectFirst("[data-player-panel]") != null) {
+            String path = Uri.parse(item.url).getPath();
+            boolean movie = path != null && path.startsWith("/movie/");
+            boolean episode = path != null && path.startsWith("/episode/");
+            if ((movie || episode) && page.selectFirst("[data-player-panel]") != null) {
                 addButton(info, "▶  Избери плеър", () -> choosePlayer(item));
                 addButton(info, "▶  Пусни с първия плеър", () -> quickPlay(item));
             }
-            String season = "";
-            for (Element episode : page.select("a.episode-card")) {
-                String url = episode.absUrl("href");
-                if (!ZenoSite.siteUrl(url)) continue;
-                String number = episode.attr("data-season-number");
-                if (!season.equals(number)) {
-                    season = number;
-                    TextView heading = label("Сезон " + number, 21, ACCENT, true);
-                    heading.setPadding(0, dp(15), 0, 0);
-                    content.addView(heading);
-                }
-                String title = "Епизод " + episode.attr("data-episode-number");
-                ZenoSite.Item entry = new ZenoSite.Item(item.title + " · " + title, url, item.image, "Сезон " + number);
-                addButton(content, title + "  ›", () -> details(entry));
+            if (movie) {
+                String movieId = ZenoSite.attr(page, "[data-player-panel][data-tmdb-id]", "data-tmdb-id");
+                addButton(info, "▶  Trailer", () -> openTrailer(item, movieId));
+            } else if (!episode) {
+                addSeasons(info, item, page);
             }
             for (Element genre : page.select("main a[href*=/genre/]")) {
                 String url = genre.absUrl("href");
-                if (ZenoSite.siteUrl(url)) addButton(content, genre.text(), () -> catalog(genre.text(), url));
+                if (ZenoSite.siteUrl(url)) addButton(posterColumn, genre.text(), () -> catalog(genre.text(), url));
             }
         });
+    }
+
+    private void addSeasons(LinearLayout info, ZenoSite.Item series, Document page) {
+        java.util.Map<Integer, java.util.List<ZenoSite.Item>> seasons = new java.util.TreeMap<>();
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        for (Element episode : page.select("a.episode-card")) {
+            String url = episode.absUrl("href");
+            String season = episode.attr("data-season-number");
+            String number = episode.attr("data-episode-number");
+            if (!ZenoSite.siteUrl(url) || !Uri.parse(url).getPath().startsWith("/episode/")
+                    || !season.matches("[0-9]{1,5}") || !number.matches("[0-9]{1,5}") || !seen.add(url)) continue;
+            String title = "Епизод " + number;
+            seasons.computeIfAbsent(Integer.parseInt(season), key -> new java.util.ArrayList<>()).add(
+                    new ZenoSite.Item(series.title + " · " + title, url, series.image, number));
+        }
+        if (seasons.isEmpty()) {
+            info.addView(label("Няма налични епизоди.", 17, MUTED, false));
+            return;
+        }
+        HorizontalScrollView scroll = new HorizontalScrollView(this);
+        scroll.setFocusable(false);
+        LinearLayout columns = row();
+        columns.setGravity(Gravity.TOP);
+        columns.setBaselineAligned(false);
+        for (java.util.Map.Entry<Integer, java.util.List<ZenoSite.Item>> season : seasons.entrySet()) {
+            LinearLayout episodes = column();
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(dp(132), -2);
+            params.setMarginEnd(dp(12));
+            columns.addView(episodes, params);
+            String seasonTitle = "Сезон " + season.getKey();
+            episodes.addView(label(seasonTitle, 20, ACCENT, true));
+            season.getValue().sort(java.util.Comparator.comparingInt(entry -> Integer.parseInt(entry.subtitle)));
+            for (ZenoSite.Item entry : season.getValue()) {
+                addButton(episodes, "Епизод " + entry.subtitle + " ›", () ->
+                        details(new ZenoSite.Item(entry.title, entry.url, entry.image, seasonTitle)));
+            }
+        }
+        scroll.addView(columns);
+        info.addView(scroll, new LinearLayout.LayoutParams(-1, -2));
+    }
+
+    private void openTrailer(ZenoSite.Item movie, String movieId) {
+        Screen screen = current;
+        Toast.makeText(this, "Търсене на трейлър…", Toast.LENGTH_SHORT).show();
+        network.execute(() -> {
+            String video = "";
+            try {
+                video = ZenoSite.trailer(movieId);
+            } catch (java.io.IOException failure) {
+                android.util.Log.w("ZenoPlay", "Trailer lookup failed", failure);
+            }
+            String url = video;
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed() || current != screen) return;
+                if (!url.isEmpty()) {
+                    openYouTube(Uri.parse(url));
+                } else {
+                    Uri search = Uri.parse("https://www.youtube.com/results").buildUpon()
+                            .appendQueryParameter("search_query", movie.title + " " + movie.subtitle + " official trailer")
+                            .build();
+                    new AlertDialog.Builder(this).setTitle("Trailer")
+                            .setMessage("Няма намерен директен трейлър. Да потърся ли в YouTube?")
+                            .setPositiveButton("YouTube", (dialog, choice) -> openYouTube(search))
+                            .setNegativeButton("Назад", null).show();
+                }
+            });
+        });
+    }
+
+    private void openYouTube(Uri url) {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, url));
+        } catch (ActivityNotFoundException failure) {
+            Toast.makeText(this, "Няма инсталиран YouTube или браузър.", Toast.LENGTH_LONG).show();
+        }
     }
 
     private void choosePlayer(ZenoSite.Item movie) {

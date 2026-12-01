@@ -153,6 +153,22 @@ final class ZenoSite {
         return genres;
     }
 
+    static String trailer(String movieId) throws IOException {
+        if (!movieId.matches("[0-9]{1,12}")) return "";
+        Document videos = Jsoup.connect("https://www.themoviedb.org/movie/" + movieId + "/videos?language=en-US")
+                .userAgent("ZenoPlayTV/1.0.6").timeout(8000).get();
+        String first = "";
+        for (Element link : videos.select("a.play_trailer[data-site=YouTube][data-id]")) {
+            String id = link.attr("data-id");
+            String title = link.attr("data-title").toLowerCase(java.util.Locale.ROOT);
+            if (!id.matches("[A-Za-z0-9_-]{11}") || !title.contains("trailer")) continue;
+            String url = "https://www.youtube.com/watch?v=" + id;
+            if (title.contains("official")) return url;
+            if (first.isEmpty()) first = url;
+        }
+        return first;
+    }
+
     static List<Item> players(String url) throws Exception {
         Connection session = Jsoup.newSession().userAgent(AGENT).timeout(15000);
         Document page = open(session, url);
