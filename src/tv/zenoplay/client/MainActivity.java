@@ -5,7 +5,6 @@ import android.app.AlertDialog;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import android.content.Intent;
-import android.content.ActivityNotFoundException;
 import android.net.Uri;
 import android.widget.HorizontalScrollView;
 import android.media.session.MediaSession;
@@ -80,6 +79,7 @@ public final class MainActivity extends Activity {
     private String mediaChannel;
     private int mediaCommand;
     private boolean scriptReady;
+    private boolean trailerPlayer;
     private final Runnable hideControls = this::hidePlayerControls;
     private Updates updates;
     private static final int LOAD_TAG = 0x7f0f0001;
@@ -509,8 +509,8 @@ public final class MainActivity extends Activity {
             hero.setGravity(Gravity.TOP);
             String image = item.image.isEmpty() ? ZenoSite.attr(page, "meta[property=og:image]", "content") : item.image;
             LinearLayout posterColumn = column();
-            hero.addView(posterColumn, new LinearLayout.LayoutParams(dp(155), -2));
-            posterColumn.addView(poster(image), new LinearLayout.LayoutParams(dp(135), dp(203)));
+            hero.addView(posterColumn, new LinearLayout.LayoutParams(dp(200), -2));
+            posterColumn.addView(poster(image), new LinearLayout.LayoutParams(dp(178), dp(267)));
             LinearLayout info = column();
             info.setPadding(dp(20), 0, 0, 0);
             hero.addView(info, new LinearLayout.LayoutParams(0, -2, 1));
@@ -525,21 +525,56 @@ public final class MainActivity extends Activity {
             String path = Uri.parse(item.url).getPath();
             boolean movie = path != null && path.startsWith("/movie/");
             boolean episode = path != null && path.startsWith("/episode/");
-            if ((movie || episode) && page.selectFirst("[data-player-panel]") != null) {
+            boolean playable = (movie || episode) && page.selectFirst("[data-player-panel]") != null;
+            if (movie) {
+                LinearLayout actions = row();
+                actions.setBaselineAligned(false);
+                info.addView(actions, new LinearLayout.LayoutParams(-1, -2));
+                if (playable) addButton(actions, "▶  Избери плеър", () -> choosePlayer(item));
+                actions.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
+                String movieId = ZenoSite.attr(page, "[data-player-panel][data-tmdb-id]", "data-tmdb-id");
+                addButton(actions, "▶  Trailer", () -> openTrailer(movieId));
+                if (playable) addButton(info, "▶  Пусни с първия плеър", () -> quickPlay(item));
+            } else if (playable) {
                 addButton(info, "▶  Избери плеър", () -> choosePlayer(item));
                 addButton(info, "▶  Пусни с първия плеър", () -> quickPlay(item));
-            }
-            if (movie) {
-                String movieId = ZenoSite.attr(page, "[data-player-panel][data-tmdb-id]", "data-tmdb-id");
-                addButton(info, "▶  Trailer", () -> openTrailer(item, movieId));
             } else if (!episode) {
                 addSeasons(info, item, page);
             }
-            for (Element genre : page.select("main a[href*=/genre/]")) {
-                String url = genre.absUrl("href");
-                if (ZenoSite.siteUrl(url)) addButton(posterColumn, genre.text(), () -> catalog(genre.text(), url));
-            }
+            addGenres(posterColumn, page);
         });
+    }
+
+    private void addGenres(LinearLayout posterColumn, Document page) {
+        java.util.List<Element> genres = new java.util.ArrayList<>();
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        for (Element genre : page.select("main a[href*=/genre/]")) {
+            String url = genre.absUrl("href");
+            if (ZenoSite.siteUrl(url) && seen.add(url)) genres.add(genre);
+        }
+        if (genres.isEmpty()) return;
+        HorizontalScrollView scroll = new HorizontalScrollView(this);
+        scroll.setFocusable(false);
+        LinearLayout rows = column();
+        int perRow = (genres.size() + 1) / 2;
+        for (int start = 0; start < genres.size(); start += perRow) {
+            LinearLayout line = row();
+            line.setBaselineAligned(false);
+            rows.addView(line);
+            for (Element genre : genres.subList(start, Math.min(start + perRow, genres.size()))) {
+                String name = genre.text();
+                TextView chip = button(name, () -> catalog(name, genre.absUrl("href")));
+                chip.setTextSize(13);
+                chip.setMinHeight(dp(34));
+                chip.setPadding(dp(9), dp(5), dp(9), dp(5));
+                chip.setSingleLine(true);
+                LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, -2);
+                params.setMargins(0, dp(4), dp(5), 0);
+                line.addView(chip, params);
+            }
+        }
+        scroll.addView(rows);
+        posterColumn.addView(scroll, new LinearLayout.LayoutParams(-1, -2));
     }
 
     private void addSeasons(LinearLayout info, ZenoSite.Item series, Document page) {
@@ -581,40 +616,29 @@ public final class MainActivity extends Activity {
         info.addView(scroll, new LinearLayout.LayoutParams(-1, -2));
     }
 
-    private void openTrailer(ZenoSite.Item movie, String movieId) {
+    private void openTrailer(String movieId) {
         Screen screen = current;
         Toast.makeText(this, "Търсене на трейлър…", Toast.LENGTH_SHORT).show();
         network.execute(() -> {
-            String video = "";
+            String id = "";
             try {
-                video = ZenoSite.trailer(movieId);
+                String url = ZenoSite.trailer(movieId);
+                if (!url.isEmpty()) id = Uri.parse(url).getQueryParameter("v");
             } catch (java.io.IOException failure) {
                 android.util.Log.w("ZenoPlay", "Trailer lookup failed", failure);
             }
-            String url = video;
+            String videoId = id;
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed() || current != screen) return;
-                if (!url.isEmpty()) {
-                    openYouTube(Uri.parse(url));
+                if (videoId != null && videoId.matches("[A-Za-z0-9_-]{11}")) {
+                    showPlayer("YouTube Trailer", null, 0, 0, videoId);
                 } else {
-                    Uri search = Uri.parse("https://www.youtube.com/results").buildUpon()
-                            .appendQueryParameter("search_query", movie.title + " " + movie.subtitle + " official trailer")
-                            .build();
                     new AlertDialog.Builder(this).setTitle("Trailer")
-                            .setMessage("Няма намерен директен трейлър. Да потърся ли в YouTube?")
-                            .setPositiveButton("YouTube", (dialog, choice) -> openYouTube(search))
-                            .setNegativeButton("Назад", null).show();
+                            .setMessage("Няма намерен трейлър за този филм.")
+                            .setPositiveButton("Назад", null).show();
                 }
             });
         });
-    }
-
-    private void openYouTube(Uri url) {
-        try {
-            startActivity(new Intent(Intent.ACTION_VIEW, url));
-        } catch (ActivityNotFoundException failure) {
-            Toast.makeText(this, "Няма инсталиран YouTube или браузър.", Toast.LENGTH_LONG).show();
-        }
     }
 
     private void choosePlayer(ZenoSite.Item movie) {
@@ -698,6 +722,11 @@ public final class MainActivity extends Activity {
     }
 
     private void play(ZenoSite.Item title, ZenoSite.Item player, long resumeAt, long resumeDuration) {
+        showPlayer(player.title, title.url, resumeAt, resumeDuration, player.url);
+    }
+
+    private void showPlayer(String provider, String progressKey, long resumeAt, long resumeDuration, String sourceUrl) {
+        trailerPlayer = progressKey == null;
         webPlayer = new WebView(this);
         WebView view = webPlayer;
         view.setBackgroundColor(Color.BLACK);
@@ -717,10 +746,10 @@ public final class MainActivity extends Activity {
                     .replace("__RESUME_AT__", Long.toString(resumeAt))
                     .replace("__RESUME_DURATION__", Long.toString(resumeDuration));
         }
-        scriptReady = registerPlayerScript(view, script);
+        scriptReady = !trailerPlayer && registerPlayerScript(view, script);
         if (scriptReady && supportsProgress()) {
             try {
-                registerProgress(view, title.url);
+                registerProgress(view, progressKey);
             } catch (RuntimeException | LinkageError unsupported) {
                 android.util.Log.w("ZenoPlay", "Playback progress bridge unavailable", unsupported);
             }
@@ -752,11 +781,19 @@ public final class MainActivity extends Activity {
         view.requestFocus();
         String html = "<!doctype html><meta name=viewport content='width=device-width,initial-scale=1'>"
                 + "<style>html,body{height:100%;margin:0;background:#000}iframe{display:block;width:100%;height:100%;border:0}</style>"
-                + "<iframe tabindex='0' title='Video player' src=\"" + TextUtils.htmlEncode(player.url)
+                + "<iframe tabindex='0' title='Video player' src=\"" + TextUtils.htmlEncode(sourceUrl)
                 + "\" referrerpolicy='origin' allow='autoplay; encrypted-media; fullscreen; picture-in-picture' allowfullscreen></iframe>";
-        createPlayerControls(player.title);
+        createPlayerControls(provider);
         startMediaSession();
-        view.loadDataWithBaseURL(ZenoSite.ROOT, html, "text/html", "UTF-8", null);
+        String origin = ZenoSite.ROOT;
+        if (trailerPlayer) {
+            origin = "https://" + getPackageName();
+            try (Scanner scanner = new Scanner(getResources().openRawResource(R.raw.youtube_trailer), "UTF-8")) {
+                html = scanner.useDelimiter("\\A").next().replace("__VIDEO_ID__", sourceUrl)
+                        .replace("__ORIGIN__", Uri.encode(origin));
+            }
+        }
+        view.loadDataWithBaseURL(origin, html, "text/html", "UTF-8", null);
     }
 
     private boolean registerPlayerScript(WebView view, String script) {
@@ -804,7 +841,7 @@ public final class MainActivity extends Activity {
         playControl.setContentDescription("Пускане или пауза");
         addButton(playerControls, "+10 с", () -> media("forward"));
         addButton(playerControls, "■ Стоп", () -> media("stop"));
-        addButton(playerControls, "Качество", this::chooseQuality);
+        if (!trailerPlayer) addButton(playerControls, "Качество", this::chooseQuality);
         addButton(playerControls, "Опции на плеъра", this::enablePointer);
         playerControls.setContentDescription(provider);
         for (int i = 0; i < playerControls.getChildCount(); i++) {
@@ -952,6 +989,16 @@ public final class MainActivity extends Activity {
     private void media(String command) {
         WebView view = webPlayer;
         if (view == null) return;
+        if (trailerPlayer) {
+            view.evaluateJavascript("typeof trailerControl === 'function' && trailerControl('" + command + "')",
+                    result -> {
+                        if (webPlayer == view && !"true".equals(result) &&
+                                (command.equals("play") || command.equals("toggle"))) {
+                            tapPlayer(root.getWidth() / 2f, root.getHeight() / 2f);
+                        }
+                    });
+            return;
+        }
         int id = ++mediaCommand;
         boolean canTap = command.equals("toggle") || command.equals("play");
         if (!scriptReady) {
@@ -1101,6 +1148,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onPause() {
         if (mediaSession != null) mediaSession.setActive(false);
+        if (webPlayer != null && trailerPlayer) media("pause");
         if (webPlayer != null && scriptReady) {
             webPlayer.evaluateJavascript("window.postMessage({channel:'" + mediaChannel + "',id:"
                     + (++mediaCommand) + ",command:'pause'},'*')", null);
