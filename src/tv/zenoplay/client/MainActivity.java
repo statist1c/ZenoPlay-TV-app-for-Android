@@ -80,6 +80,9 @@ public final class MainActivity extends Activity {
     private int mediaCommand;
     private boolean scriptReady;
     private boolean trailerPlayer;
+    private WatchHistory watchHistory;
+    private ZenoSite.Item watchedTitle;
+    private final java.util.Map<String, Long> watchedByFrame = new java.util.HashMap<>();
     private String playbackProvider, playbackKey, playbackUrl;
     private long playbackPosition, playbackDuration;
     private boolean automaticRecoveryUsed;
@@ -99,6 +102,7 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
+        watchHistory = new WatchHistory(getSharedPreferences("watch_history", MODE_PRIVATE));
         root = new FrameLayout(this);
         root.setBackgroundColor(BACKGROUND);
         setContentView(root);
@@ -190,15 +194,15 @@ public final class MainActivity extends Activity {
         TextView brand = label("▶  ZenoPlay", 25, ACCENT, true);
         bar.addView(brand, new LinearLayout.LayoutParams(0, -2, 1));
         if (nav) {
-            addButton(bar, "Начало", () -> catalog("Начало", ZenoSite.ROOT));
-            addButton(bar, "Филми", () -> catalog("Филми", ZenoSite.ROOT + "movies/"));
-            addButton(bar, "Сериали", () -> catalog("Сериали", ZenoSite.ROOT + "tv-shows/"));
-            addButton(bar, "Жанрове", this::genres);
-            addButton(bar, "Колекции", () -> catalog("Колекции", ZenoSite.ROOT + "collections/"));
-            addButton(bar, "Търсене", this::search);
+            menuButton(bar, "⌂", "Начало", () -> catalog("Начало", ZenoSite.ROOT));
+            menuButton(bar, "🎬", "Филми", () -> catalog("Филми", ZenoSite.ROOT + "movies/"));
+            menuButton(bar, "▣", "Сериали", () -> catalog("Сериали", ZenoSite.ROOT + "tv-shows/"));
+            menuButton(bar, "▦", "Жанрове", this::genres);
+            menuButton(bar, "▤", "Колекции", () -> catalog("Колекции", ZenoSite.ROOT + "collections/"));
+            menuButton(bar, "⌕", "Търсене", this::search);
         } else if (current != null) {
-            addButton(bar, "Начало", this::goHome);
-            addButton(bar, "‹ Назад", this::onBackPressed);
+            menuButton(bar, "⌂", "Начало", this::goHome);
+            menuButton(bar, "‹", "Назад", this::onBackPressed);
         }
         container.addView(bar);
         TextView titleView = label(title, 31, Color.WHITE, true);
@@ -206,20 +210,27 @@ public final class MainActivity extends Activity {
         if (nav && title.equals("Начало")) {
             LinearLayout heading = row();
             heading.addView(titleView, new LinearLayout.LayoutParams(0, -2, 1));
-            addButton(heading, "ТОП Заглавия", this::topYears);
-            addButton(heading, "Филми по години", () -> years(true));
-            addButton(heading, "Сериали по години", () -> years(false));
-            addButton(heading, "Обновявания", () -> updates.settings());
+            menuButton(heading, "★", "ТОП Заглавия", this::topYears);
+            menuButton(heading, "▦", "Филми по години", () -> years(true));
+            menuButton(heading, "▦", "Сериали по години", () -> years(false));
+            menuButton(heading, "⚙", "Настройки", this::showSettings);
             container.addView(heading);
         } else if (nav && (title.equals("Филми") || title.equals("Сериали"))) {
             LinearLayout heading = row();
             heading.addView(titleView, new LinearLayout.LayoutParams(0, -2, 1));
-            addButton(heading, "По години", () -> years(title.equals("Филми")));
+            menuButton(heading, "▦", "По години", () -> years(title.equals("Филми")));
             container.addView(heading);
         } else {
             container.addView(titleView);
         }
         return container;
+    }
+
+    private void menuButton(LinearLayout parent, String icon, String title, Runnable action) {
+        addButton(parent, icon + "  " + title, action);
+        TextView view = (TextView) parent.getChildAt(parent.getChildCount() - 1);
+        view.setContentDescription(title);
+        view.setPadding(dp(10), dp(10), dp(10), dp(10));
     }
 
     private void addButton(LinearLayout parent, String title, Runnable action) {
@@ -478,6 +489,59 @@ public final class MainActivity extends Activity {
             line.addView(chip, params);
         }
         line.addView(more);
+    }
+
+    private void showSettings() {
+        LinearLayout shell = shell("Настройки", false);
+        LinearLayout content = content(shell);
+        menuButton(content, "◷", "История", this::showWatchHistory);
+        menuButton(content, "↻", "Обновявания", () -> updates.settings());
+        menuButton(content, "▤", "Промени", this::showChanges);
+        show(shell);
+        content.requestFocus();
+    }
+
+    private void showWatchHistory() {
+        LinearLayout shell = shell("История", false);
+        LinearLayout content = content(shell);
+        List<WatchHistory.Entry> entries = watchHistory.read();
+        if (entries.isEmpty()) content.addView(label("Тук ще се появят последно гледаните заглавия.", 17, MUTED, false));
+        for (WatchHistory.Entry entry : entries) {
+            LinearLayout title = column();
+            title.setPadding(dp(13), dp(10), dp(13), dp(10));
+            focusable(title, () -> details(entry.item));
+            TextView name = label(entry.item.title, 17, Color.WHITE, true);
+            title.addView(name);
+            String season = entry.item.subtitle;
+            if (season.startsWith("Сезон ")) title.addView(label(season, 14, ACCENT, true));
+            title.addView(label("Общо гледано " + watchTime(entry.watchedMs / 1000)
+                    + "   ·   Стигнато до " + watchTime(entry.position), 14, MUTED, false));
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+            params.bottomMargin = dp(8);
+            content.addView(title, params);
+        }
+        show(shell);
+        content.requestFocus();
+    }
+
+    private static String watchTime(long seconds) {
+        long hours = seconds / 3600;
+        if (hours > 0) return String.format(java.util.Locale.ROOT, "%d:%02d:%02d", hours, seconds / 60 % 60, seconds % 60);
+        return String.format(java.util.Locale.ROOT, "%d:%02d", seconds / 60, seconds % 60);
+    }
+
+    private void showChanges() {
+        LinearLayout shell = shell("Промени", false);
+        LinearLayout content = column();
+        ScrollView scroll = body(shell, content);
+        scroll.setFocusable(true);
+        try (Scanner scanner = new Scanner(getResources().openRawResource(R.raw.changelog), "UTF-8")) {
+            TextView changes = label(scanner.useDelimiter("\\A").next().trim(), 17, Color.WHITE, false);
+            changes.setLineSpacing(dp(4), 1f);
+            content.addView(changes);
+        }
+        show(shell);
+        scroll.requestFocus();
     }
 
     private void search() {
@@ -827,6 +891,18 @@ public final class MainActivity extends Activity {
                             }
                             return;
                         }
+                        if (watchedTitle != null && watchedTitle.url.equals(key)) {
+                            String frame = progress.optString("frame");
+                            long watched = progress.optLong("watchedMs", 0);
+                            if (!frame.isEmpty() && watched >= 0 && watched <= 172800000) {
+                                long previous = watchedByFrame.getOrDefault(frame, 0L);
+                                long extra = Math.max(0, watched - previous);
+                                if (extra > 0 || previous > 0) {
+                                    watchedByFrame.put(frame, Math.max(watched, previous));
+                                    watchHistory.record(watchedTitle, extra, position);
+                                }
+                            }
+                        }
                         android.content.SharedPreferences history = getSharedPreferences("playback", MODE_PRIVATE);
                         if (progress.optBoolean("ended") || position >= duration - 20) {
                             history.edit().remove(key).remove(key + "#duration").apply();
@@ -840,12 +916,14 @@ public final class MainActivity extends Activity {
     }
 
     private void play(ZenoSite.Item title, ZenoSite.Item player, long resumeAt, long resumeDuration) {
+        watchedTitle = title;
         automaticRecoveryUsed = false;
         showPlayer(player.title, title.url, resumeAt, resumeDuration, player.url);
     }
 
     private void showPlayer(String provider, String progressKey, long resumeAt, long resumeDuration, String sourceUrl) {
         trailerPlayer = progressKey == null;
+        watchedByFrame.clear();
         playbackProvider = provider;
         playbackKey = progressKey;
         playbackUrl = sourceUrl;

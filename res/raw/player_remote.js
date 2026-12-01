@@ -3,6 +3,11 @@
     let resumeAt = __RESUME_AT__;
     const resumeDuration = __RESUME_DURATION__;
     let lastReport = 0;
+    let watchedMs = 0;
+    let sampledVideo;
+    let sampledAt = 0;
+    let sampledPosition = 0;
+    let sampledPlaying = false;
     let watchedVideo;
     let lastPosition = 0;
     let lastAdvance = 0;
@@ -94,10 +99,22 @@
             if (resumeAt > 0) return;
         }
         const now = Date.now();
+        const advancing = !document.hidden && !v.paused && !v.seeking && !v.ended;
+        const elapsed = now - sampledAt;
+        const mediaMs = (v.currentTime - sampledPosition) * 1000 / Math.max(0.1, v.playbackRate || 1);
+        if (sampledVideo === v && sampledPlaying && !document.hidden && !v.seeking &&
+            event.type !== 'seeked' && elapsed > 0 && elapsed <= 5000 && mediaMs > 0 && mediaMs <= elapsed + 400) {
+            watchedMs += Math.min(elapsed, mediaMs);
+        }
+        sampledVideo = v;
+        sampledAt = now;
+        sampledPosition = v.currentTime;
+        sampledPlaying = advancing;
         if (event.type === 'timeupdate' && now - lastReport < 2000) return;
         lastReport = now;
         window.top.postMessage({channel, progress: {
-            position: Math.floor(v.currentTime), duration: Math.floor(v.duration), ended: v.ended
+            position: Math.floor(v.currentTime), duration: Math.floor(v.duration), ended: v.ended,
+            watchedMs: Math.floor(watchedMs), frame
         }}, '*');
     }
     if (window !== window.top) {
