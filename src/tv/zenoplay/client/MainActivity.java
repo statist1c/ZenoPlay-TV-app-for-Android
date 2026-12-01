@@ -425,14 +425,17 @@ public final class MainActivity extends Activity {
     }
 
     private int posterColumns() {
-        int width = getResources().getDisplayMetrics().widthPixels - dp(70);
+        int width = getResources().getDisplayMetrics().widthPixels - 2 * dp(35);
         return Math.max(3, Math.min(8, width / dp(128)));
     }
 
     private void grid(LinearLayout content, List<ZenoSite.Item> items) {
-        int width = getResources().getDisplayMetrics().widthPixels - dp(70);
+        int width = getResources().getDisplayMetrics().widthPixels - 2 * dp(35);
         int columns = posterColumns();
-        int cardWidth = width / columns;
+        int cardMargin = dp(4.5f);
+        int cardPadding = dp(5);
+        int cardWidth = width / columns - 2 * cardMargin;
+        int posterHeight = Math.round((cardWidth - 2 * cardPadding) * 1.5f);
         int rowsLeft = (items.size() + columns - 1) / columns;
         int rowEnd = 0;
         LinearLayout line = null;
@@ -447,16 +450,16 @@ public final class MainActivity extends Activity {
                 content.addView(line, new LinearLayout.LayoutParams(-1, -2));
             }
             LinearLayout card = column();
-            card.setPadding(dp(5), dp(5), dp(5), dp(6));
+            card.setPadding(cardPadding, cardPadding, cardPadding, dp(6));
             focusable(card, () -> {
                 if (item.url.contains("/collections/")) catalog(item.title, item.url);
                 else details(item);
             });
             card.setContentDescription(item.title + " " + item.subtitle);
-            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(cardWidth - dp(9), -2);
-            params.setMargins(0, dp(4), dp(9), dp(8));
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(cardWidth, -2);
+            params.setMargins(cardMargin, dp(4), cardMargin, dp(8));
             line.addView(card, params);
-            card.addView(poster(item.image), new LinearLayout.LayoutParams(-1, (cardWidth - dp(19)) * 3 / 2));
+            card.addView(poster(item.image), new LinearLayout.LayoutParams(-1, posterHeight));
             TextView name = label(item.title, 14, Color.WHITE, true);
             name.setLines(2);
             name.setEllipsize(TextUtils.TruncateAt.END);
@@ -555,11 +558,14 @@ public final class MainActivity extends Activity {
         if (genres.isEmpty()) return;
         HorizontalScrollView scroll = new HorizontalScrollView(this);
         scroll.setFocusable(false);
+        scroll.setHorizontalScrollBarEnabled(false);
         LinearLayout rows = column();
+        rows.setPadding(0, dp(3), dp(2), dp(4));
         int perRow = (genres.size() + 1) / 2;
         for (int start = 0; start < genres.size(); start += perRow) {
             LinearLayout line = row();
             line.setBaselineAligned(false);
+            line.setGravity(Gravity.TOP | Gravity.START);
             rows.addView(line);
             for (Element genre : genres.subList(start, Math.min(start + perRow, genres.size()))) {
                 String name = genre.text();
@@ -569,7 +575,7 @@ public final class MainActivity extends Activity {
                 chip.setPadding(dp(9), dp(5), dp(9), dp(5));
                 chip.setSingleLine(true);
                 LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, -2);
-                params.setMargins(0, dp(4), dp(5), 0);
+                params.setMargins(0, dp(3), dp(5), dp(3));
                 line.addView(chip, params);
             }
         }
