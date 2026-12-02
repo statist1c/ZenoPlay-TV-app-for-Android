@@ -9,6 +9,10 @@ ZenoPlay TV is an Android TV and Google TV app for browsing the live [ZenoPlay c
 - Resume a previously watched title or start it from the beginning. Progress is stored on the TV for supported embedded players.
 - Choose a ZenoPlay provider on the detail screen to open its player full-screen. Supported providers start automatically after you select a player, resume, or start over.
 
+## App preview
+
+![ZenoPlay TV 1.5.1 home screen on Android TV](docs/home-preview.png)
+
 ## Tested on a TV
 
 I tested ZenoPlay TV on my Daewoo running Android TV 14, and it works great with the original remote.
