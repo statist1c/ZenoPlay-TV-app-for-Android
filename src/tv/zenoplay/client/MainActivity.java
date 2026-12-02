@@ -86,6 +86,10 @@ public final class MainActivity extends Activity {
     private String playbackProvider, playbackKey, playbackUrl;
     private long playbackPosition, playbackDuration;
     private boolean automaticRecoveryUsed;
+    private double playbackRate = 1;
+    private TextView playerTime;
+    private boolean activityResumed;
+    private final Runnable clockTick = this::refreshPlayerTime;
     private final Runnable hideControls = this::hidePlayerControls;
     private Updates updates;
     private static final int LOAD_TAG = 0x7f0f0001;
@@ -188,7 +192,7 @@ public final class MainActivity extends Activity {
 
     private LinearLayout shell(String title, boolean nav) {
         LinearLayout container = column();
-        container.setBackgroundColor(BACKGROUND);
+        container.setBackground(new WinterBackground());
         container.setPadding(dp(35), dp(22), dp(35), dp(16));
         LinearLayout bar = row();
         TextView brand = label("▶  ZenoPlay", 25, ACCENT, true);
@@ -491,12 +495,29 @@ public final class MainActivity extends Activity {
         line.addView(more);
     }
 
+    private LinearLayout horizontalChoices(LinearLayout content) {
+        HorizontalScrollView scroll = new HorizontalScrollView(this);
+        scroll.setFocusable(false);
+        scroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout choices = row();
+        choices.setGravity(Gravity.TOP | Gravity.START);
+        choices.setBaselineAligned(false);
+        choices.setPadding(0, dp(4), dp(6), dp(5));
+        scroll.addView(choices);
+        content.addView(scroll, new LinearLayout.LayoutParams(-1, -2));
+        return choices;
+    }
+
     private void showSettings() {
         LinearLayout shell = shell("Настройки", false);
         LinearLayout content = content(shell);
-        menuButton(content, "◷", "История", this::showWatchHistory);
-        menuButton(content, "↻", "Обновявания", () -> updates.settings());
-        menuButton(content, "▤", "Промени", this::showChanges);
+        LinearLayout row = horizontalChoices(content);
+        menuButton(row, "◷", "История", this::showWatchHistory);
+        LinearLayout updateColumn = column();
+        row.addView(updateColumn);
+        menuButton(updateColumn, "↻", "Обновявания", () -> updates.check(true));
+        menuButton(updateColumn, "⚙", "Опции за обновяване", () -> updates.settings());
+        menuButton(row, "▤", "Промени", this::showChanges);
         show(shell);
         content.requestFocus();
     }
@@ -826,9 +847,10 @@ public final class MainActivity extends Activity {
         Screen screen = show(shell);
         load(content, () -> ZenoSite.players(movie.url), players -> {
             if (players.isEmpty()) content.addView(label("Няма налични плеъри за това заглавие.", 19, MUTED, false));
+            LinearLayout choices = horizontalChoices(content);
             for (ZenoSite.Item player : players) {
                 String language = player.subtitle.equals("bg") ? "  ·  БГ" : "";
-                addButton(content, "▶  " + player.title + language, () -> offerResume(movie, player));
+                addButton(choices, "▶  " + player.title + language, () -> offerResume(movie, player));
             }
             if (autoPlay && !players.isEmpty() && current == screen) {
                 content.requestFocus();
@@ -882,6 +904,7 @@ public final class MainActivity extends Activity {
                         if (position < 0 || duration < 60 || duration > 172800 || position > duration) return;
                         playbackPosition = position;
                         playbackDuration = duration;
+                        playbackRate = Math.max(0.1, Math.min(16, progress.optDouble("rate", 1)));
                         if (progress.optBoolean("stalled")) {
                             if (!automaticRecoveryUsed && hasWindowFocus() && !isFinishing() && position > 0) {
                                 automaticRecoveryUsed = true;
@@ -929,6 +952,7 @@ public final class MainActivity extends Activity {
         playbackUrl = sourceUrl;
         playbackPosition = Math.max(0, resumeAt);
         playbackDuration = resumeDuration;
+        playbackRate = 1;
         webPlayer = new WebView(this);
         WebView view = webPlayer;
         view.setBackgroundColor(Color.BLACK);
@@ -970,6 +994,7 @@ public final class MainActivity extends Activity {
                 fullscreen = video;
                 fullscreenCallback = callback;
                 root.addView(video, new FrameLayout.LayoutParams(-1, -1));
+                if (playerTime != null) playerTime.bringToFront();
                 if (playerControls != null) playerControls.bringToFront();
                 if (pointer != null) pointer.bringToFront();
                 if (playerControls != null && playerControls.isShown()) playControl.requestFocus();
@@ -1056,21 +1081,80 @@ public final class MainActivity extends Activity {
         addButton(playerControls, "+10 с", () -> media("forward"));
         addButton(playerControls, "■ Стоп", () -> media("stop"));
         if (!trailerPlayer) {
-            addButton(playerControls, "Качество", this::chooseQuality);
             addButton(playerControls, "↻", this::restartPlayback);
             playerControls.getChildAt(playerControls.getChildCount() - 1).setContentDescription("Презареди плеъра");
         }
         addButton(playerControls, "Опции на плеъра", this::enablePointer);
+        View spacer = new View(this);
+        playerControls.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1));
+        menuButton(playerControls, "⚙", "Настройки", this::showPlayerSettings);
         playerControls.setContentDescription(provider);
         for (int i = 0; i < playerControls.getChildCount(); i++) {
             View control = playerControls.getChildAt(i);
+            if (control == spacer) continue;
             control.setNextFocusUpId(control.getId());
             control.setNextFocusDownId(control.getId());
-            control.setNextFocusLeftId(playerControls.getChildAt(Math.max(0, i - 1)).getId());
-            control.setNextFocusRightId(playerControls.getChildAt(Math.min(playerControls.getChildCount() - 1, i + 1)).getId());
+            int left = i - 1;
+            int right = i + 1;
+            if (left >= 0 && playerControls.getChildAt(left) == spacer) left--;
+            if (right < playerControls.getChildCount() && playerControls.getChildAt(right) == spacer) right++;
+            control.setNextFocusLeftId(playerControls.getChildAt(Math.max(0, left)).getId());
+            control.setNextFocusRightId(playerControls.getChildAt(Math.min(playerControls.getChildCount() - 1, right)).getId());
         }
         root.addView(playerControls, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
         playerControls.setVisibility(View.GONE);
+        playerTime = label("", 17, Color.WHITE, true);
+        playerTime.setBackground(shape(0xe6101722, 0, 0));
+        playerTime.setPadding(dp(13), dp(7), dp(13), dp(7));
+        FrameLayout.LayoutParams timeParams = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END);
+        timeParams.setMarginEnd(dp(22));
+        root.addView(playerTime, timeParams);
+        refreshPlayerTime();
+    }
+
+    private void showPlayerSettings() {
+        root.removeCallbacks(hideControls);
+        android.content.SharedPreferences prefs = getSharedPreferences("player_settings", MODE_PRIVATE);
+        String[] keys = {"clock", "finish"};
+        AlertDialog.Builder settings = new AlertDialog.Builder(this).setTitle("Настройки на плеъра")
+                .setMultiChoiceItems(new String[]{"Часовник", "Очакван край"},
+                        new boolean[]{prefs.getBoolean(keys[0], false), prefs.getBoolean(keys[1], false)},
+                        (dialog, index, enabled) -> {
+                            prefs.edit().putBoolean(keys[index], enabled).apply();
+                            refreshPlayerTime();
+                        })
+                .setNegativeButton("Затвори", null);
+        if (!trailerPlayer) settings.setPositiveButton("Качество", (dialog, which) -> chooseQuality());
+        AlertDialog dialog = settings.create();
+        dialog.setOnDismissListener(ignored -> { if (webPlayer != null) showPlayerControls(); });
+        dialog.show();
+    }
+
+    private void refreshPlayerTime() {
+        root.removeCallbacks(clockTick);
+        if (playerTime == null) return;
+        android.content.SharedPreferences prefs = getSharedPreferences("player_settings", MODE_PRIVATE);
+        boolean clock = prefs.getBoolean("clock", false);
+        boolean finish = prefs.getBoolean("finish", false) && !trailerPlayer;
+        playerTime.setVisibility(clock || finish ? View.VISIBLE : View.GONE);
+        if (!clock && !finish) return;
+        long now = System.currentTimeMillis();
+        java.text.DateFormat format = android.text.format.DateFormat.getTimeFormat(this);
+        String time = clock ? format.format(new java.util.Date(now)) : "";
+        if (finish) {
+            String estimate = playbackDuration > 0
+                    ? format.format(new java.util.Date(now + (long) (Math.max(0, playbackDuration - playbackPosition) * 1000 / playbackRate)))
+                    : "—";
+            time += (clock ? "   ·   " : "") + "Край ≈ " + estimate;
+        }
+        playerTime.setText(time);
+        FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) playerTime.getLayoutParams();
+        int top = dp(playerControls.isShown() ? 67 : 17);
+        if (params.topMargin != top) {
+            params.topMargin = top;
+            playerTime.setLayoutParams(params);
+        }
+        if (activityResumed) root.postDelayed(clockTick, 1000);
     }
 
     private void showPlayerControls() {
@@ -1081,12 +1165,14 @@ public final class MainActivity extends Activity {
         }
         root.removeCallbacks(hideControls);
         root.postDelayed(hideControls, 6500);
+        refreshPlayerTime();
     }
 
     private void hidePlayerControls() {
         if (playerControls == null) return;
         root.removeCallbacks(hideControls);
         playerControls.setVisibility(View.GONE);
+        refreshPlayerTime();
         if (fullscreen != null) fullscreen.requestFocus();
         else if (webPlayer != null) webPlayer.requestFocus();
     }
@@ -1328,6 +1414,9 @@ public final class MainActivity extends Activity {
             mediaSession = null;
         }
         root.removeCallbacks(hideControls);
+        root.removeCallbacks(clockTick);
+        root.removeView(playerTime);
+        playerTime = null;
         root.removeView(playerControls);
         playerControls = null;
         playControl = null;
@@ -1365,6 +1454,8 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onPause() {
+        activityResumed = false;
+        if (root != null) root.removeCallbacks(clockTick);
         if (mediaSession != null) mediaSession.setActive(false);
         if (webPlayer != null && trailerPlayer) media("pause");
         if (webPlayer != null && scriptReady) {
@@ -1377,6 +1468,8 @@ public final class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        activityResumed = true;
+        if (playerTime != null) refreshPlayerTime();
         if (mediaSession != null) mediaSession.setActive(true);
         if (webPlayer != null) webPlayer.onResume();
     }

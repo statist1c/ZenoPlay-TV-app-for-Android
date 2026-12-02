@@ -114,7 +114,7 @@
         lastReport = now;
         window.top.postMessage({channel, progress: {
             position: Math.floor(v.currentTime), duration: Math.floor(v.duration), ended: v.ended,
-            watchedMs: Math.floor(watchedMs), frame
+            watchedMs: Math.floor(watchedMs), rate: v.playbackRate || 1, frame
         }}, '*');
     }
     if (window !== window.top) {
