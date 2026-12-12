@@ -33,6 +33,8 @@ The script builds and signs `ZenoPlay-TV.apk` and verifies its signature. Keep t
 
 ## Install on a TV
 
+Download the signed APK from the [latest GitHub release](https://github.com/statist1c/ZenoPlay-TV-app-for-Android/releases/latest).
+
 The app supports Android TV and Google TV devices running Android 6.0 or later. Copy the APK to the TV and open it with a file manager, or install it with ADB.
 
 ```powershell
@@ -62,6 +64,8 @@ Accept the ADB authorization prompt on the Cube if it appears. Open **ZenoPlay T
 - Choose **Качество** in the top playback bar to see the resolutions reported by a supported player. For some providers, the button opens their own quality menu.
 - If playback freezes, supported players attempt one automatic reload from the last reported position. Use **↻** in the control bar to reload manually, including when audio cuts out.
 - For a provider's own captions, audio, quality, or other controls, open **Опции на плеъра**. Move the cursor with the arrows, press OK to click, and press Back to leave cursor mode.
+- During movie playback, **Субтитри** looks up Bulgarian tracks in SAB, SubsUnacs, SubtitleDB, and SubsBG. Choose the release that matches your video. While an external track is active, ZenoPlay hides supported provider captions and restores them when you choose **Изключи външните субтитри**. External tracks require a compatible WebView and player.
+- If WebView lacks playback features, ZenoPlay shows an update prompt on the first player open per app session. Use **Не показвай отново** to hide it or **Настройки → Проверявай WebView при отваряне на плеъра** to re-enable the check.
 - The Prime Video shortcut is controlled by the TV firmware. A TV button remapper can use it as a ZenoPlay TV shortcut if the firmware exposes the button.
 
 ## Settings

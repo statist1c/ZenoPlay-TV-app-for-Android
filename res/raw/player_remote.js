@@ -158,10 +158,113 @@
         return candidates.filter(v => v.getBoundingClientRect().width > 0)
             .sort((a, b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight)[0];
     }
+
+    let subtitleTrack;
+    let subtitleVideo;
+    let subtitleTimer;
+    const previousTracks = new Set();
+    let providerCaptionStyle;
+    const captionLayers = '.jw-captions, .jw-subs, .vjs-text-track-display, .plyr__captions, ' +
+        '.shaka-text-container, .art-subtitle, .dplayer-subtitle, .mejs__captions-layer, ' +
+        '.media-captions, media-captions, [data-media-captions]';
+    const externalTracks = new WeakMap();
+
+    function reportSubtitle() {
+        if (!subtitleTrack || !subtitleTrack.activeCues) return;
+        const text = Array.from(subtitleTrack.activeCues)
+            .map(cue => cue.getCueAsHTML().textContent)
+            .join('\n').slice(0, 1000);
+        window.top.postMessage({channel, subtitle: text}, '*');
+    }
+
+    function removeSubtitleTrack() {
+        if (subtitleTrack) {
+            subtitleTrack.removeEventListener('cuechange', reportSubtitle);
+            subtitleTrack.mode = 'hidden';
+            while (subtitleTrack.cues && subtitleTrack.cues.length) {
+                subtitleTrack.removeCue(subtitleTrack.cues[0]);
+            }
+            subtitleTrack.mode = 'disabled';
+        }
+        for (const track of previousTracks) track.mode = 'showing';
+        previousTracks.clear();
+        if (providerCaptionStyle) providerCaptionStyle.remove();
+        providerCaptionStyle = undefined;
+        subtitleTrack = undefined;
+        subtitleVideo = undefined;
+    }
+
+    function suppressProviderCaptions(remember) {
+        for (const track of Array.from(subtitleVideo.textTracks)) {
+            if (track !== subtitleTrack && track.mode === 'showing'
+                    && (track.kind === 'subtitles' || track.kind === 'captions')) {
+                if (remember) previousTracks.add(track);
+                track.mode = 'disabled';
+            }
+        }
+        if (!providerCaptionStyle || !providerCaptionStyle.isConnected) {
+            providerCaptionStyle = document.createElement('style');
+            providerCaptionStyle.textContent = captionLayers + '{visibility:hidden!important}' +
+                'video::cue{color:transparent!important;background-color:transparent!important;text-shadow:none!important}';
+            (document.head || document.documentElement).appendChild(providerCaptionStyle);
+        }
+    }
+
+    function setSubtitles(vtt) {
+        window.clearInterval(subtitleTimer);
+        removeSubtitleTrack();
+        if (!vtt || window === window.top || typeof VTTCue !== 'function') return;
+        const toSeconds = stamp => stamp.split(':').reduce((seconds, part) => seconds * 60 + Number(part), 0);
+        const cues = [];
+        for (const block of vtt.replace(/\r\n?/g, '\n').split(/\n[ \t]*\n/)) {
+            const timing = /^(\d{2,}:\d{2}(?::\d{2})?\.\d{3})[ \t]+-->[ \t]+(\d{2,}:\d{2}(?::\d{2})?\.\d{3})[^\n]*\n([\s\S]+)$/m.exec(block);
+            if (!timing) continue;
+            const start = toSeconds(timing[1]);
+            const end = toSeconds(timing[2]);
+            if (end > start) cues.push([start, end, timing[3]]);
+        }
+        if (!cues.length) return;
+        function attach() {
+            const v = video();
+            if (!v) {
+                if (subtitleVideo) {
+                    removeSubtitleTrack();
+                    window.top.postMessage({channel, subtitle: ''}, '*');
+                }
+                return;
+            }
+            if (subtitleVideo === v) {
+                suppressProviderCaptions();
+                return;
+            }
+            removeSubtitleTrack();
+            subtitleVideo = v;
+            subtitleTrack = externalTracks.get(v);
+            if (!subtitleTrack) {
+                subtitleTrack = v.addTextTrack('subtitles', 'Български (ZenoPlay)', 'bg');
+                externalTracks.set(v, subtitleTrack);
+            }
+            subtitleTrack.mode = 'hidden';
+            for (const [start, end, text] of cues) subtitleTrack.addCue(new VTTCue(start, end, text));
+            subtitleTrack.addEventListener('cuechange', reportSubtitle);
+            suppressProviderCaptions(true);
+            reportSubtitle();
+        }
+        attach();
+        subtitleTimer = window.setInterval(attach, 500);
+    }
+
     window.addEventListener('message', event => {
         const data = event.data;
         if (!data || data.channel !== channel ||
             (event.source !== window.parent && event.source !== window)) return;
+        if (data.command === 'subtitles') {
+            if (typeof data.vtt !== 'string' || data.vtt.length > 512 * 1024) return;
+            if (window === window.top) window.zenoSubtitle = '';
+            setSubtitles(data.vtt);
+            for (let i = 0; i < window.frames.length; i++) window.frames[i].postMessage(data, '*');
+            return;
+        }
         lastAdvance = Date.now();
         if (data.command === 'play' || data.command === 'toggle' ||
             data.command === 'pause' || data.command === 'stop') stopAutoplay();
@@ -221,10 +324,12 @@
         if (handled) acknowledge();
     });
     if (window === window.top) {
+        window.zenoSubtitle = '';
         window.zenoMediaDone = 0;
         window.zenoQuality = null;
         window.addEventListener('message', event => {
             if (!event.data || event.data.channel !== channel) return;
+            if (typeof event.data.subtitle === 'string') window.zenoSubtitle = event.data.subtitle;
             if (event.data.quality) window.zenoQuality = event.data.quality;
             if (event.data.progress && window.zenoProgress) {
                 window.zenoProgress.postMessage(JSON.stringify(event.data.progress));

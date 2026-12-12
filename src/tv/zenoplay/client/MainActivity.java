@@ -85,6 +85,9 @@ public final class MainActivity extends Activity {
     private final java.util.Map<String, Long> watchedByFrame = new java.util.HashMap<>();
     private String playbackProvider, playbackKey, playbackUrl;
     private long playbackPosition, playbackDuration;
+    private String movieSubtitle = "";
+    private TextView subtitleOverlay;
+    private final Runnable subtitleTick = this::refreshMovieSubtitle;
     private boolean automaticRecoveryUsed;
     private double playbackRate = 1;
     private TextView playerTime;
@@ -518,6 +521,14 @@ public final class MainActivity extends Activity {
         menuButton(updateColumn, "↻", "Обновявания", () -> updates.check(true));
         menuButton(updateColumn, "⚙", "Опции за обновяване", () -> updates.settings());
         menuButton(row, "▤", "Промени", this::showChanges);
+        android.widget.CheckBox webViewCheck = new android.widget.CheckBox(this);
+        webViewCheck.setText("Проверявай WebView при отваряне на плеъра");
+        webViewCheck.setChecked(getPreferences(MODE_PRIVATE).getBoolean("webViewCheck", true));
+        webViewCheck.setOnCheckedChangeListener((button, checked) -> {
+            getPreferences(MODE_PRIVATE).edit().putBoolean("webViewCheck", checked).apply();
+            if (checked) webViewChecked = false;
+        });
+        content.addView(webViewCheck);
         show(shell);
         content.requestFocus();
     }
@@ -940,6 +951,7 @@ public final class MainActivity extends Activity {
 
     private void play(ZenoSite.Item title, ZenoSite.Item player, long resumeAt, long resumeDuration) {
         watchedTitle = title;
+        movieSubtitle = "";
         automaticRecoveryUsed = false;
         showPlayer(player.title, title.url, resumeAt, resumeDuration, player.url);
     }
@@ -981,6 +993,12 @@ public final class MainActivity extends Activity {
             }
         }
         view.setWebViewClient(new WebViewClient() {
+            @Override public void onPageFinished(WebView source, String url) {
+                if (source == webPlayer && !trailerPlayer && scriptReady && !movieSubtitle.isEmpty()) {
+                    applyMovieSubtitle(source);
+                }
+            }
+
             @Override public boolean shouldOverrideUrlLoading(WebView source, WebResourceRequest request) {
                 return request.isForMainFrame() || !ZenoSite.https(request.getUrl().toString());
             }
@@ -994,6 +1012,7 @@ public final class MainActivity extends Activity {
                 fullscreen = video;
                 fullscreenCallback = callback;
                 root.addView(video, new FrameLayout.LayoutParams(-1, -1));
+                if (subtitleOverlay != null) subtitleOverlay.bringToFront();
                 if (playerTime != null) playerTime.bringToFront();
                 if (playerControls != null) playerControls.bringToFront();
                 if (pointer != null) pointer.bringToFront();
@@ -1021,6 +1040,56 @@ public final class MainActivity extends Activity {
             }
         }
         view.loadDataWithBaseURL(origin, html, "text/html", "UTF-8", null);
+        if (!trailerPlayer) checkPlayerWebView();
+    }
+
+    private boolean webViewChecked;
+
+    private void checkPlayerWebView() {
+        if (webViewChecked || !getPreferences(MODE_PRIVATE).getBoolean("webViewCheck", true)) return;
+        webViewChecked = true;
+        if (scriptReady && supportsProgress()) return;
+        android.content.pm.PackageInfo provider = WebViewCompat.getCurrentWebViewPackage(this);
+        String version = provider == null ? "" : " (" + provider.versionName + ")";
+        android.widget.CheckBox hide = new android.widget.CheckBox(this);
+        hide.setText("Не показвай отново");
+        hide.setOnCheckedChangeListener((button, checked) ->
+                getPreferences(MODE_PRIVATE).edit().putBoolean("webViewCheck", !checked).apply());
+        AlertDialog.Builder warning = new AlertDialog.Builder(this).setTitle("Ограничена поддръжка на WebView")
+                .setMessage("Текущият WebView" + version + " не поддържа всички функции на плеъра. "
+                        + "Провери за обновяване на WebView или на устройството.")
+                .setView(hide)
+                .setNegativeButton("Продължи", null);
+        if (provider != null && ("com.google.android.webview".equals(provider.packageName)
+                || "com.android.chrome".equals(provider.packageName))) {
+            warning.setPositiveButton("Обнови WebView", (dialog, button) -> openWebViewUpdate(provider.packageName));
+        } else {
+            warning.setPositiveButton("Настройки на устройството", (dialog, button) -> openDeviceSettings());
+        }
+        warning.show();
+    }
+
+    private void openWebViewUpdate(String packageName) {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=" + packageName))
+                    .setPackage("com.android.vending"));
+        } catch (android.content.ActivityNotFoundException unavailable) {
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW,
+                        Uri.parse("https://play.google.com/store/apps/details?id=" + packageName)));
+            } catch (android.content.ActivityNotFoundException noBrowser) {
+                openDeviceSettings();
+            }
+        }
+    }
+
+    private void openDeviceSettings() {
+        try {
+            startActivity(new Intent(android.provider.Settings.ACTION_SETTINGS));
+        } catch (android.content.ActivityNotFoundException unavailable) {
+            Toast.makeText(this, "Провери за системно обновяване в настройките на устройството.",
+                    Toast.LENGTH_LONG).show();
+        }
     }
 
     private boolean registerPlayerScript(WebView view, String script) {
@@ -1085,6 +1154,10 @@ public final class MainActivity extends Activity {
             playerControls.getChildAt(playerControls.getChildCount() - 1).setContentDescription("Презареди плеъра");
         }
         addButton(playerControls, "Опции на плеъра", this::enablePointer);
+        if (!trailerPlayer && playbackKey != null && Uri.parse(playbackKey).getPath() != null
+                && Uri.parse(playbackKey).getPath().startsWith("/movie/")) {
+            addButton(playerControls, "Субтитри", this::chooseMovieSubtitle);
+        }
         View spacer = new View(this);
         playerControls.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1));
         menuButton(playerControls, "⚙", "Настройки", this::showPlayerSettings);
@@ -1175,6 +1248,108 @@ public final class MainActivity extends Activity {
         refreshPlayerTime();
         if (fullscreen != null) fullscreen.requestFocus();
         else if (webPlayer != null) webPlayer.requestFocus();
+    }
+
+    private void chooseMovieSubtitle() {
+        WebView view = webPlayer;
+        if (view == null) return;
+        if (!scriptReady) {
+            Toast.makeText(this, "Външните субтитри изискват по-нов Android WebView.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        String titleUrl = playbackKey;
+        AlertDialog loading = new AlertDialog.Builder(this).setMessage("Търсене на български субтитри…")
+                .setNegativeButton("Назад", null).show();
+        network.execute(() -> {
+            try {
+                List<MovieSubtitles.Track> tracks = MovieSubtitles.find(titleUrl);
+                runOnUiThread(() -> {
+                    if (!loading.isShowing() || webPlayer != view || isFinishing()) return;
+                    loading.dismiss();
+                    String[] labels = new String[tracks.size() + 1];
+                    for (int i = 0; i < tracks.size(); i++) labels[i] = tracks.get(i).label;
+                    labels[tracks.size()] = "Изключи външните субтитри";
+                    AlertDialog.Builder dialog = new AlertDialog.Builder(this)
+                            .setTitle(tracks.isEmpty() ? "Няма намерени български субтитри" : "Български субтитри")
+                            .setNegativeButton("Назад", null);
+                    dialog.setItems(labels, (ignored, index) -> {
+                        if (webPlayer != view) return;
+                        if (index == tracks.size()) {
+                            movieSubtitle = "";
+                            applyMovieSubtitle(view);
+                        } else {
+                            downloadMovieSubtitle(view, tracks.get(index));
+                        }
+                    }).show();
+                });
+            } catch (Exception failure) {
+                runOnUiThread(() -> subtitleError(view, loading));
+            }
+        });
+    }
+
+    private void downloadMovieSubtitle(WebView view, MovieSubtitles.Track track) {
+        AlertDialog loading = new AlertDialog.Builder(this).setMessage("Зареждане на субтитри…")
+                .setNegativeButton("Назад", null).show();
+        network.execute(() -> {
+            try {
+                String vtt = MovieSubtitles.download(track);
+                runOnUiThread(() -> {
+                    if (!loading.isShowing() || webPlayer != view || isFinishing()) return;
+                    loading.dismiss();
+                    movieSubtitle = vtt;
+                    applyMovieSubtitle(view);
+                    hidePlayerControls();
+                });
+            } catch (Exception failure) {
+                runOnUiThread(() -> subtitleError(view, loading));
+            }
+        });
+    }
+
+    private void subtitleError(WebView view, AlertDialog loading) {
+        if (!loading.isShowing() || webPlayer != view || isFinishing()) return;
+        loading.dismiss();
+        Toast.makeText(this, "Субтитрите са недостъпни. Опитай отново.", Toast.LENGTH_LONG).show();
+    }
+
+    private void applyMovieSubtitle(WebView view) {
+        view.evaluateJavascript("window.postMessage({channel:'" + mediaChannel
+                + "',command:'subtitles',vtt:" + JSONObject.quote(movieSubtitle) + "},'*')", null);
+        root.removeCallbacks(subtitleTick);
+        if (subtitleOverlay == null && !movieSubtitle.isEmpty()) {
+            subtitleOverlay = label("", 24, Color.WHITE, true);
+            subtitleOverlay.setGravity(Gravity.CENTER);
+            subtitleOverlay.setMaxWidth(root.getWidth() * 4 / 5);
+            subtitleOverlay.setMaxLines(5);
+            subtitleOverlay.setPadding(dp(12), dp(4), dp(12), dp(4));
+            subtitleOverlay.setBackgroundColor(0xc0000000);
+            FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(-2, -2,
+                    Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+            params.bottomMargin = dp(86);
+            root.addView(subtitleOverlay, params);
+        }
+        if (subtitleOverlay != null) subtitleOverlay.setVisibility(View.GONE);
+        if (!movieSubtitle.isEmpty()) root.postDelayed(subtitleTick, 200);
+    }
+
+    private void refreshMovieSubtitle() {
+        WebView view = webPlayer;
+        if (view == null || movieSubtitle.isEmpty() || subtitleOverlay == null) return;
+        String selection = movieSubtitle;
+        view.evaluateJavascript("window.zenoSubtitle || ''", value -> {
+            if (view != webPlayer || movieSubtitle != selection || subtitleOverlay == null) return;
+            try {
+                Object decoded = new org.json.JSONTokener(value).nextValue();
+                String text = decoded instanceof String ? (String) decoded : "";
+                if (!TextUtils.equals(subtitleOverlay.getText(), text)) subtitleOverlay.setText(text);
+                subtitleOverlay.setVisibility(text.isEmpty() ? View.GONE : View.VISIBLE);
+            } catch (org.json.JSONException ignored) {
+                subtitleOverlay.setVisibility(View.GONE);
+            }
+            root.removeCallbacks(subtitleTick);
+            root.postDelayed(subtitleTick, 200);
+        });
     }
 
     private void chooseQuality() {
@@ -1415,6 +1590,9 @@ public final class MainActivity extends Activity {
         }
         root.removeCallbacks(hideControls);
         root.removeCallbacks(clockTick);
+        root.removeCallbacks(subtitleTick);
+        if (subtitleOverlay != null) root.removeView(subtitleOverlay);
+        subtitleOverlay = null;
         root.removeView(playerTime);
         playerTime = null;
         root.removeView(playerControls);
