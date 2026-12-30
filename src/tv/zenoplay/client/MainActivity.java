@@ -79,6 +79,8 @@ public final class MainActivity extends Activity {
     private String mediaChannel;
     private int mediaCommand;
     private boolean scriptReady;
+    private boolean externalPlayer;
+    private String selectedMovieId = "";
     private boolean trailerPlayer;
     private WatchHistory watchHistory;
     private ZenoSite.Item watchedTitle;
@@ -320,20 +322,43 @@ public final class MainActivity extends Activity {
         LinearLayout shell = shell(title, true);
         LinearLayout content = content(shell);
         show(shell);
-        load(content, () -> ZenoSite.open(url), page -> {
-            if (home) {
-                List<ZenoSite.Item> all = ZenoSite.cards(page);
+        if (home) {
+            load(content, Catalog::home, all -> {
                 for (boolean movies : new boolean[]{true, false}) {
-                    String path = movies ? "/movie/" : "/tv-show/";
                     content.addView(label(movies ? "Филми" : "Сериали", 22, ACCENT, true));
                     java.util.ArrayList<ZenoSite.Item> section = new java.util.ArrayList<>();
-                    for (ZenoSite.Item item : all) if (item.url.contains(path)) section.add(item);
+                    for (ZenoSite.Item item : all) if (Catalog.movie(item.url) == movies) section.add(item);
                     grid(content, section);
                 }
-            } else {
-                renderCatalog(content, title, page);
-            }
+            });
+        } else if (url.equals(ZenoSite.ROOT + "movies/") || url.equals(ZenoSite.ROOT + "tv-shows/")) {
+            int size = posterColumns() * 4;
+            load(content, () -> Catalog.page(Catalog.urls(null,url.endsWith("movies/")),null,size),
+                    page -> merged(content,title,page));
+        } else {
+            load(content, () -> ZenoSite.open(url), page -> renderCatalog(content,title,page));
+        }
+    }
+
+    private void merged(LinearLayout content, String title, Catalog.Page page) {
+        grid(content,page.items);
+        if (page.items.isEmpty()) content.addView(label("Няма намерени заглавия.",19,MUTED,false));
+        LinearLayout paging = row();
+        if (page.previous != null) addButton(paging,"‹ Предишна", () -> {
+            LinearLayout shell = shell(title,true);
+            LinearLayout previous = content(shell);
+            show(shell);
+            merged(previous,title,page.previous);
+            focusContent(previous);
         });
+        if (page.more()) addButton(paging,"Следваща ›", () -> {
+            LinearLayout shell = shell(title,true);
+            LinearLayout next = content(shell);
+            show(shell);
+            int size = posterColumns()*4;
+            load(next, () -> Catalog.page(page.next,page,size), result -> merged(next,title,result));
+        });
+        if (paging.getChildCount() > 0) content.addView(paging);
     }
 
     private void renderCatalog(LinearLayout content, String title, Document page) {
@@ -601,8 +626,9 @@ public final class MainActivity extends Activity {
                     .hideSoftInputFromWindow(input.getWindowToken(), 0);
             rememberSearch(query);
             form.getChildAt(1).requestFocus();
-            load(content, () -> ZenoSite.open(ZenoSite.search(query)),
-                    page -> renderCatalog(content, "Търсене · " + query, page));
+            int size = posterColumns()*4;
+            load(content, () -> Catalog.page(Catalog.urls(query,true),null,size),
+                    page -> merged(content, "Търсене · " + query, page));
         };
         Runnable search = () -> {
             submit.run();
@@ -701,10 +727,15 @@ public final class MainActivity extends Activity {
     }
 
     private void details(ZenoSite.Item item) {
+        details(item,null);
+    }
+
+    private void details(ZenoSite.Item item, Sources.Clip selected) {
         LinearLayout shell = shell(item.title, false);
         LinearLayout content = content(shell);
         show(shell);
-        load(content, () -> ZenoSite.open(item.url), page -> {
+        load(content, () -> Sources.load(item), data -> {
+            Document page = data.page;
             LinearLayout hero = row();
             hero.setGravity(Gravity.TOP);
             String image = item.image.isEmpty() ? ZenoSite.attr(page, "meta[property=og:image]", "content") : item.image;
@@ -722,24 +753,25 @@ public final class MainActivity extends Activity {
                 summary.setPadding(0, dp(8), 0, dp(12));
                 info.addView(summary);
             }
-            String path = Uri.parse(item.url).getPath();
-            boolean movie = path != null && path.startsWith("/movie/");
-            boolean episode = path != null && path.startsWith("/episode/");
-            boolean playable = (movie || episode) && page.selectFirst("[data-player-panel]") != null;
+            boolean movie = Catalog.movie(item.url);
+            boolean episode = Catalog.episode(item.url);
+            Sources.Clip clip = selected == null ? data.clips.get("") : selected;
+            if (movie && clip != null) clip.movieId = data.id;
+            boolean playable = clip != null && (clip.zeno != null || !clip.extra.isEmpty());
             if (movie) {
                 LinearLayout actions = row();
                 actions.setBaselineAligned(false);
                 info.addView(actions, new LinearLayout.LayoutParams(-1, -2));
-                if (playable) addButton(actions, "▶  Избери плеър", () -> choosePlayer(item));
+                if (playable) addButton(actions, "▶  Избери плеър", () -> playerList(item,false,clip));
                 actions.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
-                String movieId = ZenoSite.attr(page, "[data-player-panel][data-tmdb-id]", "data-tmdb-id");
+                String movieId = data.id.isEmpty() ? data.trailer : data.id;
                 addButton(actions, "▶  Trailer", () -> openTrailer(movieId));
-                if (playable) addButton(info, "▶  Пусни с първия плеър", () -> quickPlay(item));
+                if (playable) addButton(info, "▶  Пусни с първия плеър", () -> playerList(item,true,clip));
             } else if (playable) {
-                addButton(info, "▶  Избери плеър", () -> choosePlayer(item));
-                addButton(info, "▶  Пусни с първия плеър", () -> quickPlay(item));
+                addButton(info, "▶  Избери плеър", () -> playerList(item,false,clip));
+                addButton(info, "▶  Пусни с първия плеър", () -> playerList(item,true,clip));
             } else if (!episode) {
-                addSeasons(info, item, page);
+                addSeasons(info, item, data);
             }
             addGenres(posterColumn, page);
         });
@@ -780,18 +812,15 @@ public final class MainActivity extends Activity {
         posterColumn.addView(scroll, new LinearLayout.LayoutParams(-1, -2));
     }
 
-    private void addSeasons(LinearLayout info, ZenoSite.Item series, Document page) {
+    private void addSeasons(LinearLayout info, ZenoSite.Item series, Sources data) {
         java.util.Map<Integer, java.util.List<ZenoSite.Item>> seasons = new java.util.TreeMap<>();
-        java.util.Set<String> seen = new java.util.HashSet<>();
-        for (Element episode : page.select("a.episode-card")) {
-            String url = episode.absUrl("href");
-            String season = episode.attr("data-season-number");
-            String number = episode.attr("data-episode-number");
-            if (!ZenoSite.siteUrl(url) || !Uri.parse(url).getPath().startsWith("/episode/")
-                    || !season.matches("[0-9]{1,5}") || !number.matches("[0-9]{1,5}") || !seen.add(url)) continue;
-            String title = "Епизод " + number;
-            seasons.computeIfAbsent(Integer.parseInt(season), key -> new java.util.ArrayList<>()).add(
-                    new ZenoSite.Item(series.title + " · " + title, url, series.image, number));
+        for (java.util.Map.Entry<String,Sources.Clip> e : data.clips.entrySet()) {
+            if (!e.getKey().matches("[0-9]{1,5}:[0-9]{1,5}")) continue;
+            String[] parts = e.getKey().split(":");
+            int season = Integer.parseInt(parts[0]);
+            String number = parts[1];
+            seasons.computeIfAbsent(season, key -> new java.util.ArrayList<>()).add(
+                    new ZenoSite.Item(series.title + " · Епизод " + number, e.getValue().url, series.image, number));
         }
         if (seasons.isEmpty()) {
             info.addView(label("Няма налични епизоди.", 17, MUTED, false));
@@ -812,7 +841,7 @@ public final class MainActivity extends Activity {
             season.getValue().sort(java.util.Comparator.comparingInt(entry -> Integer.parseInt(entry.subtitle)));
             for (ZenoSite.Item entry : season.getValue()) {
                 addButton(episodes, "Епизод " + entry.subtitle + " ›", () ->
-                        details(new ZenoSite.Item(entry.title, entry.url, entry.image, seasonTitle)));
+                        details(new ZenoSite.Item(entry.title, entry.url, entry.image, seasonTitle), data.clips.get(season.getKey()+":"+entry.subtitle)));
             }
         }
         scroll.addView(columns);
@@ -825,7 +854,8 @@ public final class MainActivity extends Activity {
         network.execute(() -> {
             String id = "";
             try {
-                String url = ZenoSite.trailer(movieId);
+                String url = movieId.matches("https://www.youtube.com/embed/[a-zA-Z0-9_-]{11}")
+                        ? movieId.replace("/embed/","/watch?v=") : ZenoSite.trailer(movieId);
                 if (!url.isEmpty()) id = Uri.parse(url).getQueryParameter("v");
             } catch (java.io.IOException failure) {
                 android.util.Log.w("ZenoPlay", "Trailer lookup failed", failure);
@@ -844,33 +874,26 @@ public final class MainActivity extends Activity {
         });
     }
 
-    private void choosePlayer(ZenoSite.Item movie) {
-        playerList(movie, false);
-    }
-
-    private void quickPlay(ZenoSite.Item movie) {
-        playerList(movie, true);
-    }
-
-    private void playerList(ZenoSite.Item movie, boolean autoPlay) {
+    private void playerList(ZenoSite.Item movie, boolean autoPlay, Sources.Clip clip) {
         LinearLayout shell = shell("Плеъри · " + movie.title, false);
         LinearLayout content = content(shell);
         Screen screen = show(shell);
-        load(content, () -> ZenoSite.players(movie.url), players -> {
+        load(content, clip::resolve, players -> {
             if (players.isEmpty()) content.addView(label("Няма налични плеъри за това заглавие.", 19, MUTED, false));
             LinearLayout choices = horizontalChoices(content);
-            for (ZenoSite.Item player : players) {
-                String language = player.subtitle.equals("bg") ? "  ·  БГ" : "";
-                addButton(choices, "▶  " + player.title + language, () -> offerResume(movie, player));
+            for (Sources.Choice player : players) {
+                String language = player.rank == 0 ? "  ·  CAM" : player.subtitle.equals("bg") ? "  ·  БГ" : "";
+                addButton(choices, "▶  " + player.title + language, () -> offerResume(movie, player, clip.movieId));
             }
             if (autoPlay && !players.isEmpty() && current == screen) {
                 content.requestFocus();
-                offerResume(movie, players.get(0));
+                offerResume(movie, players.get(0),clip.movieId);
             }
         });
     }
 
-    private void offerResume(ZenoSite.Item title, ZenoSite.Item player) {
+    private void offerResume(ZenoSite.Item title, Sources.Choice player, String movieId) {
+        selectedMovieId = movieId;
         if (!supportsProgress()) {
             play(title, player, 0, 0);
             return;
@@ -902,10 +925,11 @@ public final class MainActivity extends Activity {
     }
 
     private void registerProgress(WebView view, String key) {
-        WebViewCompat.addWebMessageListener(view, "zenoProgress", Collections.singleton("https://zenoplay.to"),
+        String expectedOrigin = playbackUrl.startsWith(Catalog.ZIP) ? "https://filmizip.com" : "https://zenoplay.to";
+        WebViewCompat.addWebMessageListener(view, "zenoProgress", Collections.singleton(expectedOrigin),
                 (source, message, origin, mainFrame, reply) -> {
                     if (!mainFrame || source != webPlayer
-                            || !"https://zenoplay.to".equals(origin.toString())) return;
+                            || !expectedOrigin.equals(origin.toString())) return;
                     try {
                         String payload = message.getData();
                         if (payload == null || payload.length() > 200) return;
@@ -949,8 +973,9 @@ public final class MainActivity extends Activity {
                 });
     }
 
-    private void play(ZenoSite.Item title, ZenoSite.Item player, long resumeAt, long resumeDuration) {
+    private void play(ZenoSite.Item title, Sources.Choice player, long resumeAt, long resumeDuration) {
         watchedTitle = title;
+        externalPlayer = !player.primary;
         movieSubtitle = "";
         automaticRecoveryUsed = false;
         showPlayer(player.title, title.url, resumeAt, resumeDuration, player.url);
@@ -992,7 +1017,18 @@ public final class MainActivity extends Activity {
                 android.util.Log.w("ZenoPlay", "Playback progress bridge unavailable", unsupported);
             }
         }
+        final boolean zip = sourceUrl.startsWith(Catalog.ZIP);
+        final boolean extraPlayer = !trailerPlayer && externalPlayer;
         view.setWebViewClient(new WebViewClient() {
+            @Override public android.webkit.WebResourceResponse shouldInterceptRequest(WebView source, WebResourceRequest request) {
+                Uri uri = request.getUrl();
+                if (extraPlayer && (Sources.adHost(uri.getHost()) ||
+                        (zip && "filmizip.com".equals(uri.getHost()) && uri.getPath() != null
+                                && uri.getPath().startsWith("/uploads/"))))
+                    return new android.webkit.WebResourceResponse("text/plain","UTF-8",new java.io.ByteArrayInputStream(new byte[0]));
+                return null;
+            }
+
             @Override public void onPageFinished(WebView source, String url) {
                 if (source == webPlayer && !trailerPlayer && scriptReady && !movieSubtitle.isEmpty()) {
                     applyMovieSubtitle(source);
@@ -1032,6 +1068,12 @@ public final class MainActivity extends Activity {
         createPlayerControls(provider);
         startMediaSession();
         String origin = ZenoSite.ROOT;
+        if (zip) {
+            origin = Catalog.ZIP;
+            try (Scanner scanner = new Scanner(getResources().openRawResource(R.raw.zip_player), "UTF-8")) {
+                html = scanner.useDelimiter("\\A").next().replace("__URL__",TextUtils.htmlEncode(sourceUrl));
+            }
+        }
         if (trailerPlayer) {
             origin = "https://" + getPackageName();
             try (Scanner scanner = new Scanner(getResources().openRawResource(R.raw.youtube_trailer), "UTF-8")) {
@@ -1155,7 +1197,7 @@ public final class MainActivity extends Activity {
         }
         addButton(playerControls, "Опции на плеъра", this::enablePointer);
         if (!trailerPlayer && playbackKey != null && Uri.parse(playbackKey).getPath() != null
-                && Uri.parse(playbackKey).getPath().startsWith("/movie/")) {
+                && Catalog.movie(playbackKey)) {
             addButton(playerControls, "Субтитри", this::chooseMovieSubtitle);
         }
         View spacer = new View(this);
@@ -1262,7 +1304,7 @@ public final class MainActivity extends Activity {
                 .setNegativeButton("Назад", null).show();
         network.execute(() -> {
             try {
-                List<MovieSubtitles.Track> tracks = MovieSubtitles.find(titleUrl);
+                List<MovieSubtitles.Track> tracks = MovieSubtitles.find(titleUrl,selectedMovieId);
                 runOnUiThread(() -> {
                     if (!loading.isShowing() || webPlayer != view || isFinishing()) return;
                     loading.dismiss();

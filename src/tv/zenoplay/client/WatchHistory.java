@@ -35,7 +35,7 @@ final class WatchHistory {
             JSONArray array = new JSONArray(preferences.getString("recent", "[]"));
             for (int i = 0; i < Math.min(array.length(), LIMIT); i++) {
                 JSONObject row = array.optJSONObject(i);
-                if (row == null || !ZenoSite.siteUrl(row.optString("url"))) continue;
+                if (row == null || (!ZenoSite.siteUrl(row.optString("url")) && !Catalog.external(row.optString("url")))) continue;
                 ZenoSite.Item item = new ZenoSite.Item(row.getString("title"), row.getString("url"),
                         row.optString("image"), row.optString("subtitle"));
                 entries.add(new Entry(item, Math.max(0, row.optLong("watchedMs")),

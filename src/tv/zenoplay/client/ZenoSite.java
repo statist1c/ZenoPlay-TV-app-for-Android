@@ -239,7 +239,7 @@ final class ZenoSite {
                         .replace("{episode}", panel.attr("data-episode-number"));
             }
             if (!name.isEmpty() && https(source)) {
-                players.add(new Item(name, source, "", provider.optString("group")));
+                players.add(new Item(name, source, provider.optString("quality"), provider.optString("group")));
             }
         }
         players.sort((first, second) -> Boolean.compare(second.subtitle.equals("bg"), first.subtitle.equals("bg")));

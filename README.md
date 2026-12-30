@@ -1,17 +1,27 @@
 # ZenoPlay TV
 
-ZenoPlay TV is an Android TV and Google TV app for browsing the live [ZenoPlay catalog](https://zenoplay.to/) with a remote. The interface is in Bulgarian.
+ZenoPlay TV is an Android TV and Google TV app for browsing movies and series with a remote. The interface is in Bulgarian.
+
+## Version 1.6.0
+
+- **Начало**, **Филми**, **Сериали** and **Търсене** combine results from [ZenoPlay](https://zenoplay.to/), [Filmi9](https://filmi9.com/), [Filmizip](https://filmizip.com/) and [VsichkiFilmi](https://vsichkifilmi.net/). Pages load on demand. Genres, collections, year archives and top charts keep their existing ZenoPlay indexes.
+- The app matches titles by type, year, title or matching artwork, and checks TMDB IDs when available. It combines matching seasons and episodes and removes repeated players. Different translations or release years can still cause separate entries.
+- **BG Player** has priority when available. Other options follow the quality stated by the provider. Unlabelled streams have no guaranteed resolution. Recognized **CAM** recordings come last.
+- New sources use the in-app player with popup restrictions and a filter for known advertising domains. Embedded ads, verification prompts and provider restrictions can still occur. Availability depends on each site and the TV’s WebView.
+- A New Year background adds teal and gold fireworks while keeping the original colors.
+
+## Features
 
 - Browse movies and series in a poster grid, or explore genres and collections. Use **Филми по години** or **Сериали по години** to browse by the year shown under each poster. Year results fill four poster rows per page when enough titles remain.
 - Search by title and rerun up to 20 recent searches saved on the TV. On a series page, browse seasons from left to right and pick an episode to see its players.
 - Browse **ТОП Заглавия** by year. The list uses TMDB popularity and viewer ratings and shows matching movies available in ZenoPlay.
 - Open **Trailer** on the right of a movie page to watch its trailer in the app, where YouTube allows embedding.
 - Resume a previously watched title or start it from the beginning. Progress is stored on the TV for supported embedded players.
-- Choose a ZenoPlay provider on the detail screen to open its player full-screen. Supported providers start automatically after you select a player, resume, or start over.
+- Choose a provider on the detail screen to open its player full-screen. Supported providers start automatically after you select a player, resume, or start over.
 
 ## App preview
 
-![ZenoPlay TV 1.5.1 home screen on Android TV](docs/home-preview.png)
+![ZenoPlay TV 1.6.0 home screen on Android TV](docs/home-preview.png)
 
 ## Tested on a TV
 
@@ -49,7 +59,7 @@ The same APK supports the Android 9 (API 28) baseline used by Fire OS 7. To side
 
 ```powershell
 adb connect <cube-ip>:5555
-adb install -r ZenoPlay-TV-1.0.3.apk
+adb install -r ZenoPlay-TV.apk
 ```
 
 Accept the ADB authorization prompt on the Cube if it appears. Open **ZenoPlay TV** from your apps. During playback, the Fire TV remote's **Menu (☰)** button opens the controls. The D-pad and Play/Pause, Rewind, and Fast Forward buttons use the standard Fire TV key events. Provider control support depends on the installed WebView and the selected video provider.

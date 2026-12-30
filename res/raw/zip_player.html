@@ -1,0 +1,45 @@
+<!doctype html>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+body{background:black;color:white;text-align:center;margin:0;font:20px sans-serif}
+iframe{visibility:hidden;border:none;position:fixed;inset:0;width:100%;height:100%}
+</style>
+<p>Зареждане на плеъра…</p>
+<iframe allow="autoplay; encrypted-media; fullscreen; picture-in-picture" allowfullscreen></iframe>
+<script>
+const frame = document.querySelector('iframe');
+const statusLine = document.querySelector('p');
+const failed = () => statusLine.textContent = 'Плеърът е недостъпен. Изберете друг.';
+const timer = setTimeout(failed, 16000);
+frame.onload = function () {
+    const doc = frame.contentDocument;
+    if (!doc || doc.URL === 'about:blank') return;
+    const selection = frame.src.match(/#(video[0-9]+)(?:-([0-9]+))?$/);
+    if (!selection || !doc.querySelector('.pmovie__player')) return failed();
+    if (selection[2]) {
+        const ep = doc.querySelector('.tabs-block__series [data-tv_link="'+selection[2]+'"]');
+        if (!ep) return failed();
+        ep.click();
+    }
+    const button = doc.querySelector('.pmovie__player-controls [data-link="'+selection[1]+'"]');
+    if (!button) return failed();
+    button.click();
+    if (!button.classList.contains('is-active')) return failed();
+    const play = doc.querySelector('.pmovie__player .play');
+    if (play && !doc.querySelector('.pmovie__player iframe')) play.click();
+    const player = doc.querySelector('.pmovie__player iframe');
+    if (!player) return failed();
+    // Keep the live player in place so its browsing context is never reloaded.
+    for (let node = player; node; node = node.parentElement) {
+        node.style.cssText = 'display:block!important;position:fixed!important;top:0!important;left:0!important;width:100vw!important;height:100vh!important;padding:0!important;margin:0!important;max-width:none!important;max-height:none!important;border:none!important;transform:none!important;overflow:hidden!important;opacity:1!important;visibility:visible!important;z-index:2147483647!important';
+        if (node.parentElement) for (const other of node.parentElement.children) {
+            if (other !== node) other.style.setProperty('display','none','important');
+        }
+    }
+    clearTimeout(timer);
+    frame.style.visibility = 'visible';
+    statusLine.hidden = true;
+};
+</script>
+<template id="source">__URL__</template>
+<script>frame.src = document.querySelector('#source').content.textContent;</script>

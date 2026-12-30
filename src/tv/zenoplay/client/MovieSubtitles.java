@@ -22,7 +22,12 @@ final class MovieSubtitles {
         }
     }
 
-    static List<Track> find(String movieUrl) throws Exception {
+    static List<Track> find(String movieUrl, String matchedId) throws Exception {
+        if (!matchedId.isEmpty()) return findByTmdb(matchedId);
+        if (Catalog.external(movieUrl)) {
+            if (movieUrl.startsWith(Catalog.ZIP)) return new ArrayList<>();
+            return findByTmdb(Sources.payload(Catalog.fetch(movieUrl)).optString("tmdb_id"));
+        }
         Element panel = ZenoSite.open(movieUrl).selectFirst("[data-player-panel]");
         List<Track> tracks = new ArrayList<>();
         if (panel == null || !panel.attr("data-media-type").equals("movie")) return tracks;

@@ -3,7 +3,6 @@ package tv.zenoplay.client;
 import android.graphics.Canvas;
 import android.graphics.ColorFilter;
 import android.graphics.Paint;
-import android.graphics.Path;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
@@ -23,29 +22,25 @@ final class WinterBackground extends Drawable {
             float y = 16 + i * 79 % 525;
             canvas.drawCircle(x, y, 0.8f + i % 3 * 0.55f, paint);
         }
-        paint.setStrokeWidth(1);
-        for (int i = 0; i < 9; i++) {
-            float x = 20 + i * 119 % 970;
-            float y = 22 + i * 171 % 520;
-            for (int arm = 0; arm < 3; arm++) {
-                double angle = arm * Math.PI / 3;
-                float dx = (float) Math.cos(angle) * 5;
-                float dy = (float) Math.sin(angle) * 5;
-                canvas.drawLine(x - dx, y - dy, x + dx, y + dy, paint);
-            }
-        }
-        paint.setColor(0x225deec1);
-        for (int i = 0; i < 3; i++) {
-            Path tree = new Path();
-            tree.moveTo(970, 475 + i * 13);
-            tree.lineTo(950 - i * 4, 506 + i * 13);
-            tree.lineTo(990 + i * 4, 506 + i * 13);
-            tree.close();
-            canvas.drawPath(tree, paint);
-        }
-        paint.setColor(0x30f7cc85);
-        canvas.drawCircle(970, 471, 3, paint);
+        burst(canvas, 156, 79, 58, 0x445deec1);
+        burst(canvas, 335, 32, 30, 0x55ffcc75);
+        burst(canvas, 956, 488, 76, 0x425deec1);
+        burst(canvas, 885, 527, 35, 0x55ffcc75);
         canvas.restore();
+    }
+
+    private void burst(Canvas canvas, float x, float y, float radius, int color) {
+        paint.setStrokeWidth(1.3f);
+        paint.setStrokeCap(Paint.Cap.ROUND);
+        paint.setColor(color);
+        for (int ray = 0; ray < 24; ray++) {
+            double angle = ray * Math.PI / 12;
+            float dx = (float)Math.cos(angle) * radius;
+            float dy = (float)Math.sin(angle) * radius;
+            float length = ray % 2 == 0 ? .9f : .62f;
+            canvas.drawLine(x + dx*.24f, y + dy*.24f, x + dx*length, y + dy*length, paint);
+            canvas.drawCircle(x + dx*(length+.1f), y + dy*(length+.1f), 1.4f, paint);
+        }
     }
 
     @Override public void setAlpha(int alpha) {}
