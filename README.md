@@ -2,6 +2,12 @@
 
 ZenoPlay TV is an Android TV and Google TV app for browsing movies and series with a remote. The interface is in Bulgarian.
 
+## Version 1.7.3 · Byse remote controls
+
+[Download signed APK 1.7.3](https://github.com/statist1c/ZenoPlay-TV-app-for-Android/releases/download/1.7.3/ZenoPlay-TV.apk)
+
+On the Byse **Continue watching?** dialog, use **← Continue** or **→ Start over**, then press **OK**. A turquoise outline marks the selection. If your WebView cannot detect the dialog, the pointer remains available in the player menu. Both choices were tested with a simulated dialog on the Android TV emulator.
+
 ## Version 1.7.2 · Byse playback
 
 [Download signed APK 1.7.2](https://github.com/statist1c/ZenoPlay-TV-app-for-Android/releases/download/1.7.2/ZenoPlay-TV.apk)

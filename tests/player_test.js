@@ -38,3 +38,34 @@ send('language',{index:0,frame:top.zenoLanguages.frame});assert.equal(video.audi
 send('jump',{duration:300,target:90});assert.notEqual(video.currentTime,90);
 send('jump',{duration:600,target:90});assert.equal(video.currentTime,90);
 console.log('Frame, progress, buffering, pause, seek, subtitle and language checks passed');
+
+// Byse resume dialog appears late, then releases the remote after either choice.
+for (const restart of [false,true]) {
+    const signals=[], timers=[], clicks=[];
+    const bridge={postMessage:s=>signals.push(s)};
+    const win={top:{},zenoResumePrompt:bridge,addEventListener(){},setInterval(fn,ms){timers.push([ms,fn]);}};
+    const dialog={contains:b=>buttons.includes(b),textContent:'Continue watching? You stopped at 29:59.'};
+    let visible=false;
+    const buttons=['Continue','Start over'].map(textContent=>({
+        textContent,parentElement:dialog,getClientRects:()=>visible?[{}]:[],
+        toggleAttribute(k,v){this.marked=v;}, removeAttribute(){this.marked=false;},
+        click(){clicks.push(textContent);visible=false;}
+    }));
+    const doc={...document,querySelectorAll:()=>buttons};
+    vm.runInNewContext(script,{window:win,document:doc,getComputedStyle:()=>({visibility:'visible'})});
+    const tick=timers.find(([ms])=>ms===350)[1];
+    const press=data=>bridge.onmessage({data});
+    tick();
+    assert.deepEqual(signals,[]);
+    visible=true;
+    tick();
+    assert.ok(buttons[0].marked);
+    press('right');
+    assert.ok(buttons[1].marked && !buttons[0].marked);
+    if(!restart) press('left');
+    assert.equal(clicks.length,0);
+    press('ok');press('ok');
+    assert.deepEqual(clicks,[restart?'Start over':'Continue']);
+    assert.deepEqual(signals,['open','closed']);
+}
+console.log('Byse resume navigation passed');

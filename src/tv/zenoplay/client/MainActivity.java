@@ -76,6 +76,8 @@ public final class MainActivity extends Activity {
     private FrameLayout root;
     private Screen current;
     private WebView webPlayer;
+    private androidx.webkit.JavaScriptReplyProxy resumePrompt;
+    private int promptKey = KeyEvent.KEYCODE_UNKNOWN;
     private MediaSession mediaSession;
     private LinearLayout playerControls;
     private View playControl;
@@ -642,7 +644,7 @@ public final class MainActivity extends Activity {
             if(on)webViewChecked=false;
         });
         pane.addView(check);
-        setting(pane,"▤   Промени  ·  ZenoPlay TV 1.7.2",this::showChanges);
+        setting(pane,"▤   Промени  ·  ZenoPlay TV 1.7.3",this::showChanges);
         show(shell);pane.requestFocus();
     }
 
@@ -705,7 +707,7 @@ public final class MainActivity extends Activity {
     private String diagnostics(){
         Evidence total=smart.record("total");
         int loads=smart.events.getInt("loads",0);
-        StringBuilder log=new StringBuilder("ZenoPlay TV 1.7.2 · Android API "+android.os.Build.VERSION.SDK_INT);
+        StringBuilder log=new StringBuilder("ZenoPlay TV 1.7.3 · Android API "+android.os.Build.VERSION.SDK_INT);
         log.append("\nУспешни стартове · ").append(total.ok).append("    Неуспешни · ").append(total.failed)
             .append("\n404/410 · ").append(total.missing).append("    Временни проблеми · ").append(total.temporary)
             .append("\nБлокирания · ").append(total.stalls).append("    Буферирания · ").append(total.buffers)
@@ -1442,6 +1444,25 @@ public final class MainActivity extends Activity {
         final String moviePage = trailerPlayer || selected == null ? "" : selected.moviePage;
         if (!moviePage.isEmpty()) {
             script = "if(window===window.top || location.href===" + JSONObject.quote(sourceUrl) + "){" + script + "}";
+        }
+        resumePrompt = null;
+        promptKey = KeyEvent.KEYCODE_UNKNOWN;
+        if (!trailerPlayer && sourceUrl.startsWith("https://bysekoze.com/e/") && supportsProgress()) {
+            String origin = "https://bysekoze.com";
+            try {
+                WebViewCompat.addWebMessageListener(view, "zenoResumePrompt", Collections.singleton(origin),
+                        (source, message, sender, main, reply) -> {
+                            if (source != webPlayer || main || !origin.equals(sender.toString())) return;
+                            if ("open".equals(message.getData())) {
+                                resumePrompt = reply;
+                                hidePlayerControls();
+                            } else if ("closed".equals(message.getData()) && resumePrompt == reply) {
+                                resumePrompt = null;
+                            }
+                        });
+            } catch (RuntimeException | LinkageError unsupported) {
+                android.util.Log.w("ZenoPlay", "Resume navigation unavailable", unsupported);
+            }
         }
         scriptReady = !trailerPlayer && registerPlayerScript(view, script);
         if (scriptReady && supportsProgress()) {
@@ -2213,6 +2234,19 @@ public final class MainActivity extends Activity {
             if (!down && select) tapPlayer(pointerX, pointerY);
             return true;
         }
+        if (!down && promptKey == key && key != KeyEvent.KEYCODE_UNKNOWN) {
+            promptKey = KeyEvent.KEYCODE_UNKNOWN;
+            if (select && !event.isCanceled() && resumePrompt != null) resumePrompt.postMessage("ok");
+            return true;
+        }
+        if (resumePrompt != null && !playerControls.isShown()
+                && (select || key == KeyEvent.KEYCODE_DPAD_LEFT || key == KeyEvent.KEYCODE_DPAD_RIGHT)) {
+            if (down && event.getRepeatCount() == 0) {
+                promptKey = key;
+                if (!select) resumePrompt.postMessage(key == KeyEvent.KEYCODE_DPAD_LEFT ? "left" : "right");
+            }
+            return true;
+        }
         if (direction) {
             boolean visible = playerControls.isShown();
             if (down) showPlayerControls();
@@ -2285,6 +2319,7 @@ public final class MainActivity extends Activity {
         root.removeView(webPlayer);
         webPlayer.stopLoading();
         webPlayer.destroy();
+        resumePrompt = null;
         webPlayer = null;
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }

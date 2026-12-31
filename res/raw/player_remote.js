@@ -14,6 +14,53 @@
     let sawPlayback = false;
     let reportedStall = false;
 
+    // The provider owns the resume decision. Only a viewer's OK activates it.
+    if (window.zenoResumePrompt && window !== window.top) {
+        const bridge = window.zenoResumePrompt;
+        let choices = [], index = 0;
+        const css = document.createElement('style');
+        css.textContent = '[data-zeno-choice]{outline:5px solid #00ffe1!important;outline-offset:4px!important;box-shadow:0 0 0 4px #001825!important}';
+        function findChoices() {
+            const buttons = Array.from(document.querySelectorAll('button,[role="button"]'));
+            const find = text => buttons.find(b => b.textContent.trim().toLowerCase() === text &&
+                !b.disabled && b.getClientRects().length && getComputedStyle(b).visibility === 'visible');
+            const left = find('continue'), right = find('start over');
+            if (!left || !right) return [];
+            for (let p = left.parentElement; p && p !== document.body; p = p.parentElement) {
+                if (p.contains(right) && /continue\s+watching\?/i.test(p.textContent)) return [left,right];
+            }
+            return [];
+        }
+        function highlight() {
+            if (!css.isConnected) document.head.appendChild(css);
+            choices.forEach((b,i) => b.toggleAttribute('data-zeno-choice', i === index));
+        }
+        function update() {
+            const next = findChoices();
+            if (choices[0] === next[0] && choices[1] === next[1]) return;
+            choices.forEach(b => b.removeAttribute('data-zeno-choice'));
+            choices = next;
+            index = 0;
+            if (choices.length) highlight();
+            bridge.postMessage(choices.length ? 'open' : 'closed');
+        }
+        bridge.onmessage = ({data}) => {
+            const previous = choices;
+            update();
+            if (!choices.length || previous !== choices) return;
+            if (data === 'ok') {
+                resumeAt = 0;
+                choices[index].click();
+                update();
+            } else if (data === 'left' || data === 'right') {
+                index = data === 'right' ? 1 : 0;
+                highlight();
+            }
+        };
+        window.setInterval(update, 350);
+        window.addEventListener('pagehide', () => bridge.postMessage('closed'));
+    }
+
     function watchPlayback() {
         const v = video();
         const now = Date.now();
