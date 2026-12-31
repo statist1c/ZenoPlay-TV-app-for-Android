@@ -101,57 +101,35 @@ final class ZenoSite {
     }
 
     static final class YearPage {
+        final Catalog.Page page;
         final List<Item> items;
-        final List<Item> carry;
-        final String next;
-        final Set<String> visited;
-        final Set<String> seen;
-
-        private YearPage(List<Item> items, List<Item> carry, String next,
-                         Set<String> visited, Set<String> seen) {
-            this.items = items;
-            this.carry = carry;
-            this.next = next;
-            this.visited = visited;
-            this.seen = seen;
-        }
-
-        boolean hasNext() { return !carry.isEmpty(); }
+        YearPage(Catalog.Page page) { this.page = page; items = page.items; }
+        boolean hasNext() { return page.more(); }
     }
 
     static YearPage titlesByYear(String year, String type, YearPage previous, int pageSize) throws IOException {
-        String archive = ROOT + "year/" + year + "/";
-        String url = previous == null ? archive : previous.next;
-        Set<String> visited = previous == null ? new HashSet<>() : new HashSet<>(previous.visited);
-        Set<String> seen = previous == null ? new HashSet<>() : new HashSet<>(previous.seen);
-        List<Item> collected = previous == null ? new ArrayList<>() : new ArrayList<>(previous.carry);
-        // One extra match tells the caller whether a next page really exists.
-        while (collected.size() <= pageSize && url.startsWith(archive) && visited.add(url)) {
-            Document page = open(url);
-            for (Item item : cards(page.selectFirst("main"))) {
-                if (year.equals(item.subtitle) && URI.create(item.url).getPath().startsWith(type)
-                        && seen.add(item.url)) {
-                    collected.add(item);
-                }
-            }
-            url = attr(page, "a.next.page-numbers, link[rel=next]", "abs:href");
-        }
-        int split = Math.min(pageSize, collected.size());
-        return new YearPage(new ArrayList<>(collected.subList(0, split)),
-                new ArrayList<>(collected.subList(split, collected.size())), url, visited, seen);
+        if (!year.matches("[0-9]{4}")) throw new IOException("Invalid year");
+        String[] urls = previous == null ? new String[]{ROOT+"year/"+year+"/", Catalog.ZIP+"year/"+year+"/"} : previous.page.next;
+        return new YearPage(Catalog.page(urls,previous == null ? null : previous.page,pageSize,year,type));
     }
 
-    static List<Item> topMovies(String year) throws IOException {
+    static List<Item> topMovies(String year, int limit) throws IOException {
         if (!year.matches("[0-9]{4}")) throw new IOException("Invalid year");
         java.util.Map<String, Item> byTitle = new java.util.HashMap<>();
         java.util.Map<String, Item> byPoster = new java.util.HashMap<>();
-        for (Item item : titlesByYear(year, "/movie/", null, Integer.MAX_VALUE).items) {
-            byTitle.putIfAbsent(titleKey(item.title), item);
-            if (!item.image.isEmpty()) byPoster.putIfAbsent(posterKey(item.image), item);
-        }
+        YearPage batch = null;
+        do {
+            if (Thread.currentThread().isInterrupted()) throw new IOException("Cancelled");
+            batch = titlesByYear(year, "/movie/", batch, 72);
+            for (Item item : batch.items) {
+                if(!byTitle.containsKey(titleKey(item.title)))byTitle.put(titleKey(item.title),item);
+                if (!item.image.isEmpty() && !byPoster.containsKey(posterKey(item.image))) byPoster.put(posterKey(item.image), item);
+            }
+            if (!batch.page.failed.isEmpty()) break;
+        } while (batch.hasNext());
         List<Item> ranked = new ArrayList<>();
         Set<String> seen = new HashSet<>();
-        for (int page = 1; page <= 4 && ranked.size() < 24; page++) {
+        for (int page = 1; page <= 4 && ranked.size() < limit; page++) {
             Document chart = Jsoup.connect("https://www.themoviedb.org/discover/movie/items")
                     .userAgent("ZenoPlayTV").timeout(10000).header("X-Requested-With", "XMLHttpRequest")
                     .data("sort_by", "popularity.desc", "release_date.gte", year + "-01-01",
@@ -163,7 +141,7 @@ final class ZenoSite {
                 Item item = poster.isEmpty() ? null : byPoster.get(posterKey(poster));
                 if (item == null) item = byTitle.get(titleKey(text(card, "h2")));
                 if (item != null && seen.add(item.url)) ranked.add(item);
-                if (ranked.size() == 24) break;
+                if (ranked.size() == limit) break;
             }
             if (chart.selectFirst("a[data-next-page]") == null) break;
         }
@@ -242,7 +220,7 @@ final class ZenoSite {
                 players.add(new Item(name, source, provider.optString("quality"), provider.optString("group")));
             }
         }
-        players.sort((first, second) -> Boolean.compare(second.subtitle.equals("bg"), first.subtitle.equals("bg")));
+        java.util.Collections.sort(players,(first, second) -> Boolean.compare(second.subtitle.equals("bg"), first.subtitle.equals("bg")));
         return players;
     }
 }

@@ -78,10 +78,22 @@
             button.click();
         }
     }
+    let waitingAt=0, waiting=0, buffers=0;
     function reportProgress(event) {
         const v = event.target;
         if (!(v instanceof HTMLVideoElement) || !Number.isFinite(v.duration) ||
             v.duration < 60 || !v.getBoundingClientRect().width || v !== video()) return;
+        if (event.type === 'waiting' && !v.seeking && !v.paused && v.currentTime > 2 && !waitingAt) waitingAt=Date.now();
+        if (waitingAt && ['playing','pause','seeking','ended'].includes(event.type)) {
+            if (event.type === 'playing') {
+                const delay=Date.now()-waitingAt;
+                if(delay>500){waiting+=delay;buffers++;}
+            }
+            waitingAt=0;
+        }
+        if (['seeking','pause','ended','ratechange','waiting','playing'].includes(event.type)) {
+            window.top.postMessage({channel,motion:event.type,rate:v.playbackRate},'*');
+        }
         if (resumeAt !== 0) {
             if (Math.abs(v.duration - resumeDuration) > Math.max(120, resumeDuration * 0.1)) return;
             if (!v.seekable.length) return;
@@ -114,11 +126,11 @@
         lastReport = now;
         window.top.postMessage({channel, progress: {
             position: Math.floor(v.currentTime), duration: Math.floor(v.duration), ended: v.ended,
-            watchedMs: Math.floor(watchedMs), rate: v.playbackRate || 1, frame
+            height:v.videoHeight,buffers,waiting,watchedMs: Math.floor(watchedMs), rate: v.playbackRate || 1, frame
         }}, '*');
     }
     if (window !== window.top) {
-        for (const type of ['loadedmetadata', 'canplay', 'playing', 'timeupdate', 'seeked', 'pause', 'ended']) {
+        for (const type of ['loadedmetadata', 'canplay', 'playing', 'timeupdate','waiting','ratechange','seeking', 'seeked', 'pause', 'ended']) {
             document.addEventListener(type, reportProgress, true);
         }
         for (const type of ['loadedmetadata', 'canplay', 'playing']) {
@@ -210,7 +222,7 @@
         }
     }
 
-    function setSubtitles(vtt) {
+    function setSubtitles(vtt, offset) {
         window.clearInterval(subtitleTimer);
         removeSubtitleTrack();
         if (!vtt || window === window.top || typeof VTTCue !== 'function') return;
@@ -245,7 +257,7 @@
                 externalTracks.set(v, subtitleTrack);
             }
             subtitleTrack.mode = 'hidden';
-            for (const [start, end, text] of cues) subtitleTrack.addCue(new VTTCue(start, end, text));
+            for (const [start, end, text] of cues) subtitleTrack.addCue(new VTTCue(Math.max(0,start+offset),Math.max(0.01,end+offset),text));
             subtitleTrack.addEventListener('cuechange', reportSubtitle);
             suppressProviderCaptions(true);
             reportSubtitle();
@@ -258,10 +270,25 @@
         const data = event.data;
         if (!data || data.channel !== channel ||
             (event.source !== window.parent && event.source !== window)) return;
+        if (['languages','language','jump'].includes(data.command)) {
+            const v=video();
+            if(v && v.duration>=60 && v.getBoundingClientRect().width) {
+                if(data.command==='jump' && v.seekable.length && data.target>0 && data.target<v.duration &&
+                        Math.abs(data.duration-v.duration)<2) v.currentTime=data.target;
+                if(v.audioTracks && data.command==='languages') {
+                    const list=Array.from(v.audioTracks).map(a=>a.language||'').slice(0,20);
+                    if(list.length)window.top.postMessage({channel,languages:list,frame},'*');
+                }
+                if(data.command==='language' && data.frame===frame && v.audioTracks && v.audioTracks[data.index])
+                    v.audioTracks[data.index].enabled=true;
+            }
+            for(let i=0;i<window.frames.length;i++)window.frames[i].postMessage(data,'*');
+            return;
+        }
         if (data.command === 'subtitles') {
             if (typeof data.vtt !== 'string' || data.vtt.length > 512 * 1024) return;
             if (window === window.top) window.zenoSubtitle = '';
-            setSubtitles(data.vtt);
+            setSubtitles(data.vtt,Math.max(-120,Math.min(120,Number(data.offset)||0)));
             for (let i = 0; i < window.frames.length; i++) window.frames[i].postMessage(data, '*');
             return;
         }
@@ -329,6 +356,11 @@
         window.zenoQuality = null;
         window.addEventListener('message', event => {
             if (!event.data || event.data.channel !== channel) return;
+            if (event.data.languages) window.zenoLanguages={frame:event.data.frame,list:event.data.languages};
+            if (event.data.motion) {
+                if(event.data.motion!=='ratechange')window.zenoPaused=event.data.motion!=='playing';
+                window.zenoSpeed=event.data.rate;
+            }
             if (typeof event.data.subtitle === 'string') window.zenoSubtitle = event.data.subtitle;
             if (event.data.quality) window.zenoQuality = event.data.quality;
             if (event.data.progress && window.zenoProgress) {

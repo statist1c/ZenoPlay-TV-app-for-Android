@@ -1,6 +1,11 @@
 package tv.zenoplay.client;
 
 import android.app.Activity;
+import static tv.zenoplay.client.Smart.Feature.*;
+import tv.zenoplay.client.Smart.Feature;
+import static tv.zenoplay.client.Evidence.id;
+import static tv.zenoplay.client.Evidence.entry;
+import static tv.zenoplay.client.Evidence.provider;
 import android.app.AlertDialog;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -83,6 +88,21 @@ public final class MainActivity extends Activity {
     private String selectedMovieId = "";
     private boolean trailerPlayer;
     private WatchHistory watchHistory;
+    private Smart smart;
+    private int capacity() { return posterColumns()*getPreferences(0).getInt("rows",6); }
+    private final java.util.Map<String,String> genreNames = new java.util.LinkedHashMap<>();
+    private boolean pressure;
+    private void tune() {
+        boolean small=smart.on(PERFORMANCE) && (pressure || ((android.app.ActivityManager)getSystemService(ACTIVITY_SERVICE)).isLowRamDevice());
+        cache.resize((small?8:24)*1024*1024);
+        ((java.util.concurrent.ThreadPoolExecutor)artwork).setCorePoolSize(small?2:4);
+    }
+    @Override public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if(smart!=null && level>=10 && smart.on(PERFORMANCE)) {
+            pressure=true; tune(); cache.evictAll();smart.event("Освободен кеш при сигнал за памет",-1);
+        }
+    }
     private ZenoSite.Item watchedTitle;
     private final java.util.Map<String, Long> watchedByFrame = new java.util.HashMap<>();
     private String playbackProvider, playbackKey, playbackUrl;
@@ -104,6 +124,9 @@ public final class MainActivity extends Activity {
     private static final class Screen {
         final View view;
         View lastFocus;
+        java.util.concurrent.Future<?> task;
+        Runnable refresh,reload;
+        void cancel(){ if(task!=null)task.cancel(true); }
         Screen(View view) { this.view = view; }
     }
 
@@ -111,6 +134,7 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
+        smart=new Smart(this); tune();
         watchHistory = new WatchHistory(getSharedPreferences("watch_history", MODE_PRIVATE));
         root = new FrameLayout(this);
         root.setBackgroundColor(BACKGROUND);
@@ -252,6 +276,11 @@ public final class MainActivity extends Activity {
         if (current != null) {
             current.lastFocus = root.findFocus();
             back.push(current);
+            if(back.size()>10) {
+                Screen home=back.removeLast();
+                back.removeLast().cancel();
+                back.addLast(home);
+            }
         }
         current = new Screen(layout);
         attach(current);
@@ -265,25 +294,30 @@ public final class MainActivity extends Activity {
     }
 
     private <T> void load(LinearLayout content, Callable<T> job, Result<T> render) {
+        Screen owner=current;
+        owner.cancel();
+        long started=android.os.SystemClock.elapsedRealtime();
         Object request = new Object();
         content.setTag(LOAD_TAG, request);
         content.removeAllViews();
         content.addView(label("Зареждане…", 19, MUTED, false));
-        network.execute(() -> {
+        owner.task=network.submit(() -> {
             try {
                 T data = job.call();
                 runOnUiThread(() -> {
-                    if (isDestroyed() || content.getTag(LOAD_TAG) != request) return;
+                    if (isDestroyed() || (owner!=current && !back.contains(owner)) || content.getTag(LOAD_TAG) != request) return;
                     content.removeAllViews();
+                    smart.event("Зареждане",android.os.SystemClock.elapsedRealtime()-started);
                     render.accept(data);
                     focusContent(content);
                 });
             } catch (Exception failure) {
-                android.util.Log.w("ZenoPlay", "Request failed", failure);
+                if (Thread.currentThread().isInterrupted()) return;
                 runOnUiThread(() -> {
-                    if (isDestroyed() || content.getTag(LOAD_TAG) != request) return;
+                    if (isDestroyed() || (owner!=current && !back.contains(owner)) || content.getTag(LOAD_TAG) != request) return;
                     content.removeAllViews();
-                    content.addView(label("Връзката със ZenoPlay е недостъпна.", 19, MUTED, false));
+                    smart.event("Неуспешна заявка",-1);
+                    content.addView(label("Данните не са достъпни в момента.", 19, MUTED, false));
                     addButton(content, "Опитай отново", () -> load(content, job, render));
                     focusContent(content);
                 });
@@ -307,6 +341,8 @@ public final class MainActivity extends Activity {
 
     private void goHome() {
         Screen home = back.peekLast();
+        current.cancel();
+        for(Screen old:back)if(old!=home)old.cancel();
         back.clear();
         if (home != null) {
             current = home;
@@ -323,25 +359,54 @@ public final class MainActivity extends Activity {
         LinearLayout content = content(shell);
         show(shell);
         if (home) {
-            load(content, Catalog::home, all -> {
-                for (boolean movies : new boolean[]{true, false}) {
-                    content.addView(label(movies ? "Филми" : "Сериали", 22, ACCENT, true));
-                    java.util.ArrayList<ZenoSite.Item> section = new java.util.ArrayList<>();
-                    for (ZenoSite.Item item : all) if (Catalog.movie(item.url) == movies) section.add(item);
-                    grid(content, section);
+            Screen owner=current;
+            load(content, () -> {
+                try {return Catalog.parse(Catalog.fetch(ZenoSite.ROOT));}
+                catch(Exception error){return new java.util.ArrayList<ZenoSite.Item>();}
+            }, initial -> {
+                if(smart.on(HOME)) {
+                    java.util.ArrayList<ZenoSite.Item> unfinished=new java.util.ArrayList<>();
+                    for(WatchHistory.Entry e:watchHistory.read())
+                        if(getSharedPreferences("playback",0).getLong(e.item.url,0)>=15 && unfinished.size()<posterColumns()) unfinished.add(e.item);
+                    section(content,"Продължи да гледаш",unfinished);
                 }
+                LinearLayout movies=column(), series=column();
+                content.addView(label("Филми",22,ACCENT,true));content.addView(movies);
+                content.addView(label("Сериали",22,ACCENT,true));content.addView(series);
+                homeRows(movies,series,initial);
+                owner.task=network.submit(()->{
+                    try {
+                        List<ZenoSite.Item> all=Catalog.home(initial);
+                        runOnUiThread(()->{
+                            if(isDestroyed() || (current!=owner && !back.contains(owner)))return;
+                            java.util.ArrayList<ZenoSite.Item> more=new java.util.ArrayList<>(all);
+                            more.removeAll(initial);
+                            homeRows(movies,series,more);
+                            if(smart.on(RECOMMEND))section(content,"За теб · по тип и година",smart.recommend(all,false));
+                            if(smart.on(TIME))section(content,"Според деня и часа",smart.recommend(all,true));
+                            if(initial.isEmpty())focusContent(content);
+                        });
+                    } catch(Exception failure) {
+                        if(initial.isEmpty())runOnUiThread(()->addButton(content,"Опитай отново",()->catalog(title,url)));
+                    }
+                });
             });
         } else if (url.equals(ZenoSite.ROOT + "movies/") || url.equals(ZenoSite.ROOT + "tv-shows/")) {
-            int size = posterColumns() * 4;
+            int size = capacity();
             load(content, () -> Catalog.page(Catalog.urls(null,url.endsWith("movies/")),null,size),
                     page -> merged(content,title,page));
         } else {
-            load(content, () -> ZenoSite.open(url), page -> renderCatalog(content,title,page));
+            int size=capacity();
+            load(content, () -> Catalog.page(Catalog.section(url),null,size),page -> merged(content,title,page));
         }
     }
 
     private void merged(LinearLayout content, String title, Catalog.Page page) {
         grid(content,page.items);
+        if(!page.failed.isEmpty()) {
+            smart.event("Частични резултати от каталога",-1);
+            content.addView(label("Част от източниците не отговориха. Ще опитаме пак на следващата страница.",15,MUTED,false));
+        }
         if (page.items.isEmpty()) content.addView(label("Няма намерени заглавия.",19,MUTED,false));
         LinearLayout paging = row();
         if (page.previous != null) addButton(paging,"‹ Предишна", () -> {
@@ -351,27 +416,29 @@ public final class MainActivity extends Activity {
             merged(previous,title,page.previous);
             focusContent(previous);
         });
+        numbers(paging,page,target->{
+            LinearLayout shell=shell(title,true), previous=content(shell);
+            show(shell);merged(previous,title,target);focusContent(previous);
+        });
         if (page.more()) addButton(paging,"Следваща ›", () -> {
             LinearLayout shell = shell(title,true);
             LinearLayout next = content(shell);
             show(shell);
-            int size = posterColumns()*4;
-            load(next, () -> Catalog.page(page.next,page,size), result -> merged(next,title,result));
+            int size = capacity();
+            load(next, () -> Catalog.page(page.next,page,size,page.year,page.type), result -> merged(next,title,result));
         });
         if (paging.getChildCount() > 0) content.addView(paging);
     }
 
-    private void renderCatalog(LinearLayout content, String title, Document page) {
-        List<ZenoSite.Item> items = ZenoSite.cards(page);
-        grid(content, items);
-        if (items.isEmpty()) content.addView(label("Няма намерени заглавия.", 19, MUTED, false));
-        LinearLayout paging = row();
-        for (String direction : new String[]{"prev", "next"}) {
-            String url = ZenoSite.attr(page, "a." + direction + ".page-numbers, a[rel=" + direction + "]", "abs:href");
-            if (ZenoSite.siteUrl(url)) addButton(paging, direction.equals("prev") ? "‹ Предишна" : "Следваща ›",
-                    () -> catalog(title, url));
-        }
-        if (paging.getChildCount() > 0) content.addView(paging);
+    private void section(LinearLayout content,String title,List<ZenoSite.Item> items) {
+        if(items.isEmpty())return;
+        content.addView(label(title,22,ACCENT,true));
+        grid(content,items);
+    }
+    private void homeRows(LinearLayout movies,LinearLayout series,List<ZenoSite.Item> items){
+        java.util.ArrayList<ZenoSite.Item> m=new java.util.ArrayList<>(), t=new java.util.ArrayList<>();
+        for(ZenoSite.Item i:items) (Catalog.movie(i.url)?m:t).add(i);
+        grid(movies,m);grid(series,t);
     }
 
     private void genres() {
@@ -427,12 +494,18 @@ public final class MainActivity extends Activity {
         LinearLayout shell = shell(title, false);
         LinearLayout content = content(shell);
         show(shell);
-        int pageSize = posterColumns() * 4;
-        load(content, () -> ZenoSite.titlesByYear(year, movies ? "/movie/" : "/tv-show/", previous, pageSize), page -> {
-            grid(content, page.items);
-            if (page.items.isEmpty()) content.addView(label("Няма намерени заглавия.", 19, MUTED, false));
-            if (page.hasNext()) addButton(content, "Следваща ›", () -> yearCatalog(movies, year, page));
-        });
+        int pageSize = capacity();
+        load(content, () -> ZenoSite.titlesByYear(year, movies ? "/movie/" : "/tv-show/", previous, pageSize),
+                page -> merged(content,title,page.page));
+    }
+
+    private void numbers(LinearLayout row,Catalog.Page page,Result<Catalog.Page> go){
+        java.util.ArrayDeque<Catalog.Page> pages=new java.util.ArrayDeque<>();
+        for(Catalog.Page p=page;p!=null && pages.size()<5;p=p.previous)pages.push(p);
+        for(Catalog.Page p:pages){
+            if(p==page)row.addView(label("  "+p.number+"  ",19,ACCENT,true));
+            else addButton(row,""+p.number,()->go.accept(p));
+        }
     }
 
     private void topYears() {
@@ -456,7 +529,8 @@ public final class MainActivity extends Activity {
         shell.addView(label("TMDB · Популярност и зрителски оценки", 14, MUTED, false));
         LinearLayout content = content(shell);
         show(shell);
-        load(content, () -> ZenoSite.topMovies(year), items -> {
+        int size=capacity();
+        load(content, () -> ZenoSite.topMovies(year,size), items -> {
             if (items.isEmpty()) {
                 content.addView(label("Няма намерени съвпадения в ZenoPlay за тази година.", 17, MUTED, false));
             } else {
@@ -482,7 +556,7 @@ public final class MainActivity extends Activity {
 
     private void rememberSearch(String query) {
         java.util.ArrayList<String> terms = recentSearches();
-        terms.removeIf(query::equalsIgnoreCase);
+        for(int i=terms.size()-1;i>=0;i--)if(query.equalsIgnoreCase(terms.get(i)))terms.remove(i);
         terms.add(0, query);
         JSONArray array = new JSONArray(terms.subList(0, Math.min(20, terms.size())));
         getSharedPreferences("search", MODE_PRIVATE).edit().putString("recent", array.toString()).apply();
@@ -536,26 +610,193 @@ public final class MainActivity extends Activity {
         return choices;
     }
 
+    private void setting(LinearLayout content,String title,Runnable run){
+        TextView v=button(title,run);
+        v.setMinHeight(dp(55));
+        v.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);
+        lp.setMargins(dp(4),dp(4),dp(4),dp(4));
+        content.addView(v,lp);
+    }
+
     private void showSettings() {
-        LinearLayout shell = shell("Настройки", false);
-        LinearLayout content = content(shell);
-        LinearLayout row = horizontalChoices(content);
-        menuButton(row, "◷", "История", this::showWatchHistory);
-        LinearLayout updateColumn = column();
-        row.addView(updateColumn);
-        menuButton(updateColumn, "↻", "Обновявания", () -> updates.check(true));
-        menuButton(updateColumn, "⚙", "Опции за обновяване", () -> updates.settings());
-        menuButton(row, "▤", "Промени", this::showChanges);
-        android.widget.CheckBox webViewCheck = new android.widget.CheckBox(this);
-        webViewCheck.setText("Проверявай WebView при отваряне на плеъра");
-        webViewCheck.setChecked(getPreferences(MODE_PRIVATE).getBoolean("webViewCheck", true));
-        webViewCheck.setOnCheckedChangeListener((button, checked) -> {
-            getPreferences(MODE_PRIVATE).edit().putBoolean("webViewCheck", checked).apply();
-            if (checked) webViewChecked = false;
+        LinearLayout shell=shell("Настройки",false), pane=content(shell);
+        setting(pane,"▦   Размер на каталога  ·  "+getPreferences(0).getInt("rows",6)+" реда",()->{
+            String[] options={"Компактен · 4 реда","Стандартен · 6 реда","Разширен · 8 реда"};
+            new AlertDialog.Builder(this).setTitle("Повече редове изискват повече памет и време за зареждане.")
+                    .setSingleChoiceItems(options,(getPreferences(0).getInt("rows",6)-4)/2,(d,i)->{
+                        getPreferences(0).edit().putInt("rows",4+i*2).apply();
+                        ((TextView)pane.getChildAt(0)).setText("▦   Размер на каталога  ·  "+(4+i*2)+" реда");d.dismiss();
+                    }).show();
         });
-        content.addView(webViewCheck);
-        show(shell);
-        content.requestFocus();
+        setting(pane,"✦   Интелигентни функции",this::smartMenu);
+        setting(pane,"◷   История",this::showWatchHistory);
+        setting(pane,"↻   Обновявания",()->updates.check(true));
+        setting(pane,"⚙   Опции за обновяване",()->updates.settings());
+        android.widget.CheckBox check=new android.widget.CheckBox(this);
+        check.setText("Проверявай WebView при отваряне на плеъра");
+        check.setMinHeight(dp(55));
+        check.setChecked(getPreferences(0).getBoolean("webViewCheck",true));
+        check.setOnCheckedChangeListener((b,on)->{
+            getPreferences(0).edit().putBoolean("webViewCheck",on).apply();
+            if(on)webViewChecked=false;
+        });
+        pane.addView(check);
+        setting(pane,"▤   Промени  ·  ZenoPlay TV 1.7.0",this::showChanges);
+        show(shell);pane.requestFocus();
+    }
+
+    private void smartMenu(){
+        LinearLayout shell=shell("Интелигентни функции",false),pane=content(shell);
+        String[] groups={"Плеъри и възпроизвеждане","Каталог и препоръки","Субтитри и сериали",
+                "Експериментални функции","Производителност и диагностика"};
+        setting(pane,"▥   Статистика и научени предпочитания",this::dashboard);
+        for(int i=0;i<groups.length;i++){
+            int group=i;
+            setting(pane,"›   "+groups[i],()->featureGroup(groups[group],group));
+        }
+        setting(pane,"⚙   Управление на данните",this::manage);
+        setting(pane,"ⓘ   Съвместимост и ресурси",this::compatibility);
+        show(shell);pane.requestFocus();
+    }
+
+    private void compatibility(){
+        new AlertDialog.Builder(this).setTitle("Локална обработка · 0 MB допълнителни модели")
+                .setMessage("Озвучаването изисква външни български субтитри, съвместим WebView и инсталиран офлайн глас. Маската покрива избрана област без разпознаване на надписи.\n\nНяма достъп до отделни аудио канали и видеокадри за надеждна обработка. Превод, AI дублаж, автоматично премахване на текст, изравняване на звука и синхронизиране по реч не се поддържат.\n\nПосоченото натоварване е ориентировъчно. Настройките и статистиката се пазят само на устройството.")
+                .setPositiveButton("Назад",null).show();
+    }
+
+    private void featureGroup(String title,int index){
+        LinearLayout shell=shell(title,false),pane=content(shell);
+        for(Feature f:Feature.values())if(f.group==index){
+            TextView v=button("",()->{});
+            Runnable paint=()->v.setText((smart.on(f)?"✓ Включено   ":"○ Изключено   ")+f.title+"\n"+f.description());
+            v.setGravity(Gravity.START);
+            paint.run();
+            focusable(v,()->{
+                smart.toggle(f,null);paint.run();
+                if(f==PERFORMANCE)tune();
+                if(f==HOME || f==TIME || f==RECOMMEND)toast("Промяната се вижда при ново зареждане на Начало.");
+            });
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);
+            lp.setMargins(0,dp(4),0,dp(4));pane.addView(v,lp);
+            if(adjustable(f))setting(pane,"   ↳ Общи настройки · "+f.title,()->adjust(f,null));
+        }
+        if(index==3)setting(pane,"Съвместимост и ограничения",this::compatibility);
+        show(shell);pane.requestFocus();
+    }
+
+    private void manage(){
+        LinearLayout shell=shell("Управление на данните",false),pane=content(shell);
+        String[] names={"Изчисти статистиката за надеждност","Изчисти оценките","Нулирай научените предпочитания",
+                "Нулирай профила и препоръките","Изчисти диагностиката","Възстанови препоръчителните настройки","Нулирай всички интелигентни функции"};
+        for(int i=0;i<names.length;i++){
+            int n=i;
+            setting(pane,names[i],()->new AlertDialog.Builder(this).setTitle(names[n]+"?")
+                .setMessage("Историята на гледане и настройките извън интелигентните функции ще се запазят.")
+                .setNegativeButton("Отказ",null).setPositiveButton("Потвърди",(d,w)->{
+                    smart.reset(n);
+                    tune();toast("Готово");
+                }).show());
+        }
+        show(shell);pane.requestFocus();
+    }
+
+    private String diagnostics(){
+        Evidence total=smart.record("total");
+        int loads=smart.events.getInt("loads",0);
+        StringBuilder log=new StringBuilder("ZenoPlay TV 1.7.0 · Android API "+android.os.Build.VERSION.SDK_INT);
+        log.append("\nУспешни стартове · ").append(total.ok).append("    Неуспешни · ").append(total.failed)
+            .append("\n404/410 · ").append(total.missing).append("    Временни проблеми · ").append(total.temporary)
+            .append("\nБлокирания · ").append(total.stalls).append("    Буферирания · ").append(total.buffers)
+            .append("  (").append(total.waiting/1000).append(" сек.)")
+            .append("\nПрезареждания · ").append(total.retries).append("    Възстановени · ").append(total.recovered);
+        if(total.ok>0)log.append("\nСредно до засечено гледане · ").append(total.startup/total.ok).append(" ms");
+        if(loads>0)log.append("\nСредно зареждане на списък или екран · ").append(smart.events.getLong("ms",0)/loads).append(" ms");
+        Runtime r=Runtime.getRuntime();
+        log.append("\nJava памет · ").append((r.totalMemory()-r.freeMemory())/1048576).append(" MB    Кеш · ").append(cache.size()/1048576).append(" MB");
+        if(total.stalls>2)log.append("\nПовтарящо се блокиране. Сравнете с друг плеър.");
+        if(!supportsProgress())log.append("\nWebView не подава статистика за напредъка.");
+        int n=smart.events.getInt("n",0);
+        for(int i=n-1;i>=Math.max(0,n-30);i--)log.append('\n').append(smart.events.getString("log"+i%30,""));
+        return log.toString();
+    }
+
+    private void dashboard(){
+        LinearLayout shell=shell("Статистика на интелигентните функции",false),pane=content(shell);
+        Evidence total=smart.record("total");
+        int active=0,stars=0;
+        for(Feature f:Feature.values())if(smart.on(f))active++;
+        for(String k:smart.ratings.getAll().keySet())if(k.startsWith("name"))stars++;
+        pane.addView(label("Активни функции · "+active+"    Сесии · "+total.count+"    Оценки · "+stars+
+                "\nОтчетено гледане · "+watchTime(total.watched/1000)+"    Завършени · "+total.completed,17,ACCENT,true));
+        int viewed=0;
+        for(String key:smart.stats.getAll().keySet())if(key.startsWith("view."))viewed++;
+        int entries=0,bytes=0;
+        for(android.content.SharedPreferences store:new android.content.SharedPreferences[]{smart.stats,smart.learned,smart.ratings,smart.profile,smart.health,smart.options,smart.events}){
+            java.util.Map<String,?> snapshot=store.getAll();
+            entries+=snapshot.size();
+            bytes+=snapshot.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+        }
+        pane.addView(label("Различни гледани заглавия и епизоди · "+viewed+"    Записи · "+entries+"    Данни без файлови заглавки · около "+(bytes+1023)/1024+" KB\n"+
+            "Стартове · "+total.ok+"    Липсващи · "+total.missing+"    Временни грешки · "+total.temporary+
+            "    Възстановявания · "+total.recovered+" от "+total.retries+
+            (total.ok==0?"":"\nСредно до отчетен напредък · "+total.startup/total.ok+" ms    Средно гледане · "+watchTime(total.watched/total.ok/1000)),15,MUTED,false));
+        if(total.count==0)pane.addView(label("Все още няма достатъчно данни.",16,MUTED,false));
+        long last=smart.stats.getLong("updated",0);
+        if(last>0)pane.addView(label("Последен запис · "+android.text.format.DateFormat.format("dd.MM.yyyy HH:mm",last),15,MUTED,false));
+        setting(pane,"Запази диагностичен отчет без адреси и заглавия",()->{
+            try{startActivityForResult(new android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT)
+                    .setType("text/plain").addCategory(android.content.Intent.CATEGORY_OPENABLE)
+                    .putExtra(android.content.Intent.EXTRA_TITLE,"ZenoPlay.txt"),170);}
+            catch(RuntimeException e){toast("Устройството няма приложение за запис на файлове.");}
+        });
+        java.util.ArrayList<String> names=new java.util.ArrayList<>();
+        for(String k:smart.stats.getAll().keySet())if(k.startsWith("p."))names.add(k);
+        Collections.sort(names,(a,b)->Long.compare(smart.record(b).count,smart.record(a).count));
+        if(!names.isEmpty())pane.addView(label("По брой сесии",17,ACCENT,true));
+        int highest=-1;
+        String reliable="";
+        for(String k:names){
+            Evidence e=smart.record(k);int score=e.score(System.currentTimeMillis());
+            if(score>highest){highest=score;reliable=k.substring(2);}
+            setting(pane,k.substring(2)+"   ·   "+e.count+" сесии   ·   "+(score<0?"Недостатъчно данни":"~"+score+"%"),()->
+                new AlertDialog.Builder(this).setTitle("Надеждност")
+                    .setMessage("Успешни стартове · "+e.ok+"\nГрешки · "+e.failed+"\nБлокирания · "+e.stalls+
+                            "\nБуферирания · "+e.buffers+"\nОценката отчита последните сесии с по-голяма тежест.").setPositiveButton("Назад",null).show());
+        }
+        for(String k:smart.ratings.getAll().keySet())if(k.startsWith("name")){
+            String key=k.substring(4), name=smart.ratings.getString(k,"");
+            setting(pane,name+" · "+smart.ratings.getInt(key,0)+" ★",()->rating(key,name));
+        }
+        StringBuilder info=new StringBuilder("Запомнени предпочитания");
+        if(highest>=0)info.append("\nНай-висока измерена надеждност · ").append(reliable).append(" · ~").append(highest).append("%");
+        for(String k:names){
+            Evidence e=smart.record(k);
+            if(e.stableSamples>=2)info.append("\nСтабилна резолюция · ").append(k.substring(2)).append(" · ").append(e.stable).append("p");
+        }
+        for(String k:smart.profile.getAll().keySet())if(!k.startsWith("@") && smart.profile.getInt(k,0)>=3)
+            info.append("\n").append(k).append(" · ").append(smart.profile.getInt(k,0)).append(" гледания");
+        if(smart.learned.contains("audio"))info.append("\nИзбран език · ").append(smart.learned.getString("audio",""));
+        if(smart.learned.contains("voice"))info.append("\nОфлайн глас · ").append(smart.learned.getString("voice",""));
+        info.append("\nДопълнителни модели · 0 MB\n").append(diagnostics());
+        for(String line:info.toString().split("\n")){
+            TextView v=label(line,15,MUTED,false);v.setFocusable(true);v.setPadding(0,dp(4),0,dp(4));pane.addView(v);
+        }
+        show(shell);pane.requestFocus();
+    }
+
+    @Override protected void onActivityResult(int request,int result,android.content.Intent data){
+        super.onActivityResult(request,result,data);
+        if(request==170 && result==RESULT_OK && data!=null && data.getData()!=null){
+            String report=diagnostics();
+            network.execute(()->{
+                try(java.io.OutputStream out=getContentResolver().openOutputStream(data.getData())){
+                    out.write(report.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    runOnUiThread(()->toast("Отчетът е записан."));
+                }catch(Exception e){runOnUiThread(()->toast("Неуспешен запис."));}
+            });
+        }
     }
 
     private void showWatchHistory() {
@@ -626,9 +867,13 @@ public final class MainActivity extends Activity {
                     .hideSoftInputFromWindow(input.getWindowToken(), 0);
             rememberSearch(query);
             form.getChildAt(1).requestFocus();
-            int size = posterColumns()*4;
+            int size = capacity();
             load(content, () -> Catalog.page(Catalog.urls(query,true),null,size),
-                    page -> merged(content, "Търсене · " + query, page));
+                    page -> {
+                        content.setTag(query);
+                        merged(content,"Търсене · "+query,page);
+                        if(smart.on(SEARCH))section(content,"Близки съвпадения в разгледаните заглавия",smart.search(query,page.items));
+                    });
         };
         Runnable search = () -> {
             submit.run();
@@ -653,6 +898,7 @@ public final class MainActivity extends Activity {
     }
 
     private void grid(LinearLayout content, List<ZenoSite.Item> items) {
+        smart.index(items);
         int width = getResources().getDisplayMetrics().widthPixels - 2 * dp(35);
         int columns = posterColumns();
         int cardMargin = dp(4.5f);
@@ -675,6 +921,8 @@ public final class MainActivity extends Activity {
             LinearLayout card = column();
             card.setPadding(cardPadding, cardPadding, cardPadding, dp(6));
             focusable(card, () -> {
+                if(smart.on(SEARCH) && content.getTag() instanceof String)
+                    smart.learned.edit().putString("query"+id((String)content.getTag()),id(item.url)).apply();
                 if (item.url.contains("/collections/")) catalog(item.title, item.url);
                 else details(item);
             });
@@ -689,7 +937,8 @@ public final class MainActivity extends Activity {
             name.setPadding(dp(4), dp(4), dp(4), 0);
             card.addView(name);
             if (!item.subtitle.isEmpty()) {
-                TextView meta = label(item.subtitle, 12, MUTED, false);
+                boolean done=smart.on(RESUME,item.url) && smart.learned.getBoolean("done"+id(item.url),false);
+                TextView meta = label(item.subtitle+(done?"  ✓":"") , 12, MUTED, false);
                 meta.setPadding(dp(4), 0, dp(4), 0);
                 card.addView(meta);
             }
@@ -702,27 +951,49 @@ public final class MainActivity extends Activity {
         image.setBackgroundColor(0xff142030);
         image.setImageResource(R.drawable.icon);
         if (!ZenoSite.https(url)) return image;
-        Bitmap known = cache.get(url);
-        if (known != null) {
-            image.setImageBitmap(known);
-            return image;
-        }
-        artwork.execute(() -> {
+        class PosterLoad implements View.OnAttachStateChangeListener, android.view.ViewTreeObserver.OnScrollChangedListener {
+            boolean requested;
+            final int[] location=new int[2];
+            public void onViewDetachedFromWindow(View v) {
+                image.getViewTreeObserver().removeOnScrollChangedListener(this);
+                image.setImageResource(R.drawable.icon);
+                requested=false;
+            }
+            public void onViewAttachedToWindow(View v) {
+                image.getViewTreeObserver().addOnScrollChangedListener(this);
+                image.post(this::onScrollChanged);
+            }
+            public void onScrollChanged() {
+                if(requested || !image.isAttachedToWindow() || isDestroyed())return;
+                image.getLocationInWindow(location);
+                int y=location[1], h=root.getHeight();
+                if(y>h+h/2 || y+image.getHeight() < -h/2)return;
+                image.getViewTreeObserver().removeOnScrollChangedListener(this);
+                requested=true;
+                Bitmap saved=cache.get(url);
+                if(saved!=null){image.setImageBitmap(saved);return;}
+                artwork.execute(() -> {
+            if(!image.isAttachedToWindow())return;
             try {
                 URLConnection connection = new URL(url).openConnection();
                 connection.setConnectTimeout(7500);
                 connection.setReadTimeout(7500);
                 connection.setRequestProperty("User-Agent", ZenoSite.AGENT);
                 try (InputStream stream = connection.getInputStream()) {
-                    Bitmap bitmap = BitmapFactory.decodeStream(stream);
+                    BitmapFactory.Options opts=new BitmapFactory.Options();
+                    opts.inPreferredConfig=Bitmap.Config.RGB_565;
+                    Bitmap bitmap = BitmapFactory.decodeStream(stream,null,opts);
                     if (bitmap == null) return;
                     cache.put(url, bitmap);
-                    runOnUiThread(() -> { if (!isDestroyed()) image.setImageBitmap(bitmap); });
+                    runOnUiThread(() -> { if (!isDestroyed() && image.isAttachedToWindow()) image.setImageBitmap(bitmap); });
                 }
             } catch (Exception failure) {
                 android.util.Log.d("ZenoPlay", "Poster unavailable");
             }
-        });
+                });
+            }
+        }
+        image.addOnAttachStateChangeListener(new PosterLoad());
         return image;
     }
 
@@ -774,6 +1045,10 @@ public final class MainActivity extends Activity {
                 addSeasons(info, item, data);
             }
             addGenres(posterColumn, page);
+            if(genreNames.size()>100)genreNames.clear();
+            genreNames.put(item.url,page.select("main a[href*=/genre/]").eachText().toString().replace("[","").replace("]","").replace(", "," · "));
+            if((smart.on(SEARCH) || smart.on(RECOMMEND)) && smart.known.containsKey(item.url))
+                smart.descriptions.put(item.url,(description+" "+genreNames.get(item.url)).toLowerCase(java.util.Locale.ROOT));
         });
     }
 
@@ -819,7 +1094,8 @@ public final class MainActivity extends Activity {
             String[] parts = e.getKey().split(":");
             int season = Integer.parseInt(parts[0]);
             String number = parts[1];
-            seasons.computeIfAbsent(season, key -> new java.util.ArrayList<>()).add(
+            if(!seasons.containsKey(season))seasons.put(season,new java.util.ArrayList<>());
+            seasons.get(season).add(
                     new ZenoSite.Item(series.title + " · Епизод " + number, e.getValue().url, series.image, number));
         }
         if (seasons.isEmpty()) {
@@ -838,7 +1114,7 @@ public final class MainActivity extends Activity {
             columns.addView(episodes, params);
             String seasonTitle = "Сезон " + season.getKey();
             episodes.addView(label(seasonTitle, 20, ACCENT, true));
-            season.getValue().sort(java.util.Comparator.comparingInt(entry -> Integer.parseInt(entry.subtitle)));
+            Collections.sort(season.getValue(),(a,b)->Integer.compare(Integer.parseInt(a.subtitle),Integer.parseInt(b.subtitle)));
             for (ZenoSite.Item entry : season.getValue()) {
                 addButton(episodes, "Епизод " + entry.subtitle + " ›", () ->
                         details(new ZenoSite.Item(entry.title, entry.url, entry.image, seasonTitle), data.clips.get(season.getKey()+":"+entry.subtitle)));
@@ -874,22 +1150,134 @@ public final class MainActivity extends Activity {
         });
     }
 
+    private Sources.Choice selected;
+    private Evidence.Session session;
+    private boolean started,learnedThisPlay,failedDocument;
+    private long watchedSession;
+    private int bufferCount;
+    private long bufferTime;
+    private String trackId="";
+    private void toast(String message){Toast.makeText(this,message,Toast.LENGTH_LONG).show();}
+
     private void playerList(ZenoSite.Item movie, boolean autoPlay, Sources.Clip clip) {
         LinearLayout shell = shell("Плеъри · " + movie.title, false);
         LinearLayout content = content(shell);
         Screen screen = show(shell);
-        load(content, clip::resolve, players -> {
-            if (players.isEmpty()) content.addView(label("Няма налични плеъри за това заглавие.", 19, MUTED, false));
-            LinearLayout choices = horizontalChoices(content);
-            for (Sources.Choice player : players) {
-                String language = player.rank == 0 ? "  ·  CAM" : player.subtitle.equals("bg") ? "  ·  БГ" : "";
-                addButton(choices, "▶  " + player.title + language, () -> offerResume(movie, player, clip.movieId));
-            }
-            if (autoPlay && !players.isEmpty() && current == screen) {
-                content.requestFocus();
-                offerResume(movie, players.get(0),clip.movieId);
-            }
+        Runnable fetch=()->load(content,clip::resolve,players->{
+            screen.refresh=()->playerGrid(screen,content,movie,clip,players,false);
+            playerGrid(screen,content,movie,clip,players,autoPlay && !clip.refreshed);
+            clip.refreshed=false;
         });
+        screen.reload=fetch;
+        fetch.run();
+    }
+
+    private void playerGrid(Screen screen,LinearLayout content,ZenoSite.Item movie,Sources.Clip clip,
+                            List<Sources.Choice> players,boolean autoPlay) {
+        content.removeAllViews();
+        java.util.ArrayList<Sources.Choice> visible=new java.util.ArrayList<>();
+        for(Sources.Choice p:players)if(smart.availability(entry(movie.url,p))!=2)visible.add(p);
+        if(smart.on(ORDER,movie.url)) Collections.sort(visible,(a,b)->Integer.compare(smart.boost(movie.url,b),smart.boost(movie.url,a)));
+        int columns=Math.max(2,Math.min(5,(int)((getResources().getDisplayMetrics().widthPixels-dp(70))/dp(210))));
+        if(visible.size()<players.size())content.addView(label("Скрит е недостъпен плеър за това заглавие. Изберете друг или обновете списъка.",16,MUTED,false));
+        if(visible.isEmpty())content.addView(label("Няма налични плеъри за това заглавие.",19,MUTED,false));
+        LinearLayout line=null;
+        for(int i=0;i<visible.size();i++){
+            Sources.Choice p=visible.get(i);
+            if(i%columns==0){line=categoryRow(content);line.setWeightSum(columns);}
+            String tag=p.rank==0?" · CAM":p.subtitle.equals("bg")?" · БГ":"";
+            String detail=smart.indicator(movie.url,p);
+            String title=String.format(java.util.Locale.ROOT,"%02d · %s",i+1,p.title)+tag+
+                    (p.quality.isEmpty() || p.rank==0?"":" · "+p.quality);
+            LinearLayout cell=column();
+            focusable(cell,()->offerResume(movie,p,clip.movieId));
+            cell.setPadding(dp(10),dp(10),dp(10),dp(10));
+            cell.setMinimumHeight(dp(82));
+            cell.addView(label(title,16,Color.WHITE,true));
+            if(!detail.isEmpty())cell.addView(label(detail,13,smart.stars(movie.url,p)>0 && smart.stars(movie.url,p)<3?0xffffba85:ACCENT,false));
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-1,1);
+            lp.setMargins(dp(4),dp(4),dp(4),dp(4));
+            line.addView(cell,lp);
+            if(!autoPlay && current==screen && selected!=null && watchedTitle!=null && movie.url.equals(watchedTitle.url)
+                    && entry(movie.url,p).equals(entry(movie.url,selected)))screen.lastFocus=cell;
+        }
+        addButton(content,"↻  Обнови наличността",()->{
+            for(Sources.Choice p:players)smart.health.edit().remove(entry(movie.url,p)).apply();
+            screen.lastFocus=null;
+            clip.refreshed=true;
+            screen.reload.run();
+        });
+        if(autoPlay && !visible.isEmpty() && current==screen){
+            content.requestFocus();offerResume(movie,visible.get(0),clip.movieId);
+        } else if(current==screen){
+            if(screen.lastFocus!=null && screen.lastFocus.isAttachedToWindow())screen.lastFocus.requestFocus();
+            else content.requestFocus();
+        }
+    }
+
+    private void rating(String k,String name) {
+        int[] stars={smart.ratings.getInt(k,0)};
+        String[] reasons={"Без причина","Лошо видео","Буфериране","Проблем със звука","Неправилен език","Вградени субтитри","Не тръгва","Грешно съдържание"};
+        int[] reason={smart.ratings.getInt("why"+k,0)};
+        LinearLayout panel=column(),strip=row();
+        panel.setPadding(dp(18),dp(8),dp(18),dp(8));
+        panel.addView(strip);
+        TextView value=label("",18,ACCENT,true);
+        panel.addView(value);
+        Runnable paint=()->value.setText("★★★★★".substring(0,stars[0])+"☆☆☆☆☆".substring(stars[0]));
+        paint.run();
+        for(int i=1;i<=5;i++){int n=i;addButton(strip,n+" ★",()->{stars[0]=n;paint.run();});}
+        TextView why=button("Причина · "+reasons[reason[0]],()->{});
+        why.setOnClickListener(v->new AlertDialog.Builder(this).setItems(reasons,(dialog,n)->{
+            reason[0]=n;why.setText("Причина · "+reasons[n]);
+        }).show());
+        panel.addView(why);
+        new AlertDialog.Builder(this).setTitle("Какво беше качеството на възпроизвеждането? · "+name).setView(panel)
+                .setPositiveButton("Запази",(d,n)->{
+                    if(stars[0]>0){smart.ratings.edit().putInt(k,stars[0]).putInt("why"+k,reason[0]).putString("name"+k,name).apply();
+                        if(current!=null && current.refresh!=null)current.refresh.run();}
+                    else toast("Няма записана оценка.");
+                }).setNegativeButton("Пропусни",null)
+                .setNeutralButton("Не питай отново",(d,n)->smart.options.edit().putBoolean(RATE.name(),false).apply()).show();
+    }
+
+    private void exitPlayback(boolean deliberate) {
+        boolean movie=webPlayer!=null && !trailerPlayer && selected!=null;
+        boolean ask=movie && deliberate && started && watchedSession>=30000 && smart.on(RATE,playbackKey)
+                && System.currentTimeMillis()-smart.options.getLong("asked",0)>300000;
+        if(movie)smart.finish(playbackKey,selected,session);
+        session=null;
+        closePlayer();
+        current.cancel();
+        current=back.pop();
+        attach(current);
+        if(movie && current.refresh!=null)current.refresh.run();
+        if(ask){
+            smart.options.edit().putLong("asked",System.currentTimeMillis()).apply();
+            rating(entry(playbackKey,selected),selected.title);
+        }
+    }
+
+    private void documentError(WebView source,WebResourceRequest request,int code){
+        if(source!=webPlayer || trailerPlayer || selected==null || failedDocument)return;
+        String accept=null,dest=null;
+        for(java.util.Map.Entry<String,String> header:request.getRequestHeaders().entrySet()){
+            if("Accept".equalsIgnoreCase(header.getKey()))accept=header.getValue();
+            if("Sec-Fetch-Dest".equalsIgnoreCase(header.getKey()))dest=header.getValue();
+        }
+        boolean doc="iframe".equals(dest) || (dest==null && accept!=null && accept.contains("text/html"));
+        int type=Evidence.error(playbackUrl,request.getUrl().toString(),code,doc,started);
+        if(type==0 || type==1 && smart.availability(entry(playbackKey,selected))==1)return;
+        smart.failed(entry(playbackKey,selected),type);
+        smart.event(type==2?"Липсващ плеър · "+code:"Временен проблем с плеър",-1);
+        if(type==2){
+            failedDocument=true;
+            if(session!=null)session.missing++;
+            root.post(()->{if(webPlayer==source && !back.isEmpty())exitPlayback(false);});
+        } else {
+            if(session!=null)session.temporary++;
+            toast("Временен проблем. Опитайте отново или изберете друг плеър.");
+        }
     }
 
     private void offerResume(ZenoSite.Item title, Sources.Choice player, String movieId) {
@@ -932,7 +1320,7 @@ public final class MainActivity extends Activity {
                             || !expectedOrigin.equals(origin.toString())) return;
                     try {
                         String payload = message.getData();
-                        if (payload == null || payload.length() > 200) return;
+                        if (payload == null || payload.length() > 512) return;
                         JSONObject progress = new JSONObject(payload);
                         long position = progress.optLong("position", -1);
                         long duration = progress.optLong("duration", 0);
@@ -941,6 +1329,14 @@ public final class MainActivity extends Activity {
                         playbackDuration = duration;
                         playbackRate = Math.max(0.1, Math.min(16, progress.optDouble("rate", 1)));
                         if (progress.optBoolean("stalled")) {
+                            if(session!=null)session.stalls++;
+                            smart.event("Блокиране на видео",-1);
+                            if(automaticRecoveryUsed && smart.on(RECOVER,key) && hasWindowFocus()){
+                                new AlertDialog.Builder(this).setTitle("Повторно блокиране")
+                                        .setMessage("Да се върнем към другите плеъри?")
+                                        .setPositiveButton("Избери друг",(d,n)->{if(source==webPlayer)exitPlayback(false);})
+                                        .setNegativeButton("Остани",null).show();
+                            }
                             if (!automaticRecoveryUsed && hasWindowFocus() && !isFinishing() && position > 0) {
                                 automaticRecoveryUsed = true;
                                 root.post(() -> {
@@ -953,15 +1349,20 @@ public final class MainActivity extends Activity {
                             String frame = progress.optString("frame");
                             long watched = progress.optLong("watchedMs", 0);
                             if (!frame.isEmpty() && watched >= 0 && watched <= 172800000) {
-                                long previous = watchedByFrame.getOrDefault(frame, 0L);
+                                long previous = watchedByFrame.containsKey(frame)?watchedByFrame.get(frame):0L;
                                 long extra = Math.max(0, watched - previous);
                                 if (extra > 0 || previous > 0) {
                                     watchedByFrame.put(frame, Math.max(watched, previous));
+                                    if(extra>0) observe(progress,extra);
                                     watchHistory.record(watchedTitle, extra, position);
                                 }
                             }
                         }
                         android.content.SharedPreferences history = getSharedPreferences("playback", MODE_PRIVATE);
+                        if (progress.optBoolean("ended") && started) {
+                            if(session!=null)session.ended=true;
+                            if(smart.on(RESUME,key))smart.learned.edit().putBoolean("done"+id(key),true).apply();
+                        }
                         if (progress.optBoolean("ended") || position >= duration - 20) {
                             history.edit().remove(key).remove(key + "#duration").apply();
                         } else if (position >= 15) {
@@ -973,7 +1374,33 @@ public final class MainActivity extends Activity {
                 });
     }
 
+    private void observe(JSONObject progress,long extra){
+        watchedSession+=extra;
+        if(!started){
+            started=true;
+            smart.health.edit().remove(entry(playbackKey,selected)).apply();
+            if(smart.on(RESUME,playbackKey))smart.learned.edit().remove("done"+id(playbackKey)).putString("last"+id(playbackKey),provider(selected)).apply();
+        }
+        if(!learnedThisPlay && watchedSession>=60000){
+            learnedThisPlay=true;
+            if(smart.on(TASTE,playbackKey)||smart.on(TIME,playbackKey))smart.learn(watchedTitle,genreNames.containsKey(playbackKey)?genreNames.get(playbackKey):"");
+        }
+        if(session!=null && smart.on(HEALTH,playbackKey)){
+            session.playing(android.os.SystemClock.elapsedRealtime(),extra,progress.optInt("height"));
+            int buffers=Math.min(10000,progress.optInt("buffers"));
+            long waited=Math.min(172800000,progress.optLong("waiting"));
+            session.buffers+=Math.max(0,buffers-bufferCount);
+            session.waiting+=Math.max(0,waited-bufferTime);
+            bufferCount=buffers;bufferTime=waited;
+        }
+    }
+
     private void play(ZenoSite.Item title, Sources.Choice player, long resumeAt, long resumeDuration) {
+        selected=player;
+        watchedSession=0;
+        trackId="";
+        learnedThisPlay=false;
+        session=smart.on(HEALTH,title.url)?new Evidence.Session(android.os.SystemClock.elapsedRealtime()):null;
         watchedTitle = title;
         externalPlayer = !player.primary;
         movieSubtitle = "";
@@ -983,6 +1410,8 @@ public final class MainActivity extends Activity {
 
     private void showPlayer(String provider, String progressKey, long resumeAt, long resumeDuration, String sourceUrl) {
         trailerPlayer = progressKey == null;
+        failedDocument=false;
+        started=false; bufferCount=0;bufferTime=0;
         watchedByFrame.clear();
         playbackProvider = provider;
         playbackKey = progressKey;
@@ -1029,6 +1458,12 @@ public final class MainActivity extends Activity {
                 return null;
             }
 
+            @Override public void onReceivedHttpError(WebView v,WebResourceRequest r,android.webkit.WebResourceResponse response){
+                documentError(v,r,response.getStatusCode());
+            }
+            @Override public void onReceivedError(WebView v,WebResourceRequest r,android.webkit.WebResourceError error){
+                documentError(v,r,error.getErrorCode());
+            }
             @Override public void onPageFinished(WebView source, String url) {
                 if (source == webPlayer && !trailerPlayer && scriptReady && !movieSubtitle.isEmpty()) {
                     applyMovieSubtitle(source);
@@ -1048,6 +1483,7 @@ public final class MainActivity extends Activity {
                 fullscreen = video;
                 fullscreenCallback = callback;
                 root.addView(video, new FrameLayout.LayoutParams(-1, -1));
+                if(mask!=null)mask.bringToFront();
                 if (subtitleOverlay != null) subtitleOverlay.bringToFront();
                 if (playerTime != null) playerTime.bringToFront();
                 if (playerControls != null) playerControls.bringToFront();
@@ -1066,6 +1502,7 @@ public final class MainActivity extends Activity {
                 + "<iframe tabindex='0' title='Video player' src=\"" + TextUtils.htmlEncode(sourceUrl)
                 + "\" referrerpolicy='origin' allow='autoplay; encrypted-media; fullscreen; picture-in-picture' allowfullscreen></iframe>";
         createPlayerControls(provider);
+        layers();
         startMediaSession();
         String origin = ZenoSite.ROOT;
         if (zip) {
@@ -1170,6 +1607,7 @@ public final class MainActivity extends Activity {
 
     private void restartPlayback() {
         if (webPlayer == null || trailerPlayer || back.isEmpty()) return;
+        if(session!=null){session.retries++;session.pending=true;}
         long position = playbackPosition;
         long duration = playbackDuration;
         closePlayer();
@@ -1227,6 +1665,161 @@ public final class MainActivity extends Activity {
         refreshPlayerTime();
     }
 
+    private final Narrator narrator=new Narrator();
+    private View mask;
+    private void playMenu(){
+        if(webPlayer==null || trailerPlayer)return;
+        Feature[] list={HEALTH,RATE,ORDER,RESUME,RECOVER,QUALITY,AUDIO,TASTE,TIME,MATCH,STYLE,SKIP,MASK,OFFSET,VOICE};
+        String[] names=new String[list.length];
+        for(int i=0;i<list.length;i++)names[i]=(smart.on(list[i],playbackKey)?"✓ ":"○ ")+list[i].title;
+        new AlertDialog.Builder(this).setTitle("Интелигентни функции · за това заглавие")
+                .setItems(names,(d,n)->playOption(list[n])).setNegativeButton("Назад",(d,n)->showPlayerSettings()).show();
+    }
+    private void playOption(Feature f){
+        WebView view=webPlayer;
+        String key=playbackKey;
+        if(view==null || key==null)return;
+        boolean active=smart.on(f,key);
+        AlertDialog.Builder box=new AlertDialog.Builder(this).setTitle(f.title)
+            .setMessage(f.description()+"\n"+(!smart.on(f)?"Изключено глобално. Разрешете функцията за приложението и я включете само тук.":active?"Включено за това заглавие":"Изключено за това заглавие"))
+            .setNegativeButton("Назад",(d,n)->playMenu())
+            .setPositiveButton(active?"Изключи":"Включи",(d,n)->{
+                if(webPlayer!=view)return;
+                smart.toggle(f,key);
+                if(f==HEALTH)session=active?null:new Evidence.Session(android.os.SystemClock.elapsedRealtime());
+                if(f==MASK || f==STYLE || f==VOICE || f==OFFSET)layers();
+                if(f==OFFSET && !movieSubtitle.isEmpty())applyMovieSubtitle(view);
+                if(!active && (f==VOICE || f==OFFSET || f==MATCH || f==STYLE) && movieSubtitle.isEmpty())
+                    toast("Необходими са външни български субтитри за филм.");
+                playOption(f);
+            });
+        if(active && (adjustable(f)|| f==OFFSET || f==AUDIO || f==SKIP))
+            box.setNeutralButton("Разширени",(d,n)->{if(webPlayer==view)adjust(f,key);});
+        box.show();
+    }
+    private boolean adjustable(Feature f){return f==MASK || f==VOICE || f==STYLE;}
+    private String trackKey(){return id(entry(playbackKey,selected)+"|"+playbackDuration);}
+    private String offsetKey(){return "offset"+trackKey()+trackId;}
+    private void adjust(Feature f,String key){
+        if(f==AUDIO){languages();return;}
+        if(f==SKIP){markers();return;}
+        if(f==OFFSET){
+            if(movieSubtitle.isEmpty() || playbackDuration<60){toast("Изчакайте видео с известна дължина и заредете субтитри.");return;}
+            String name=offsetKey();
+            int ms=smart.learned.getInt(name,0);
+            new AlertDialog.Builder(this).setTitle("Отместване · "+ms+" ms")
+                .setItems(new String[]{"− 2 сек.","− 0,5 сек.","Нулирай","+ 0,5 сек.","+ 2 сек."},(d,n)->{
+                    if(webPlayer==null || !name.equals(offsetKey()))return;
+                    smart.learned.edit().putInt(name,n==2?0:Math.max(-120000,Math.min(120000,ms+(n-2)*(Math.abs(n-2)==2?1000:500)))).apply();
+                    applyMovieSubtitle(webPlayer);adjust(f,key);
+                }).setNegativeButton("Готово",null).show();
+            return;
+        }
+        String[] labels=f==MASK?new String[]{"Ширина (%)","Височина (%)","Отдолу (%)","Плътност (%)","Цвят · 0 черно, 1 сиво, 2 синьо"}:
+            f==STYLE?new String[]{"Размер","Отдолу (dp)","Плътност (%)","Цвят · 0 бяло, 1 жълто, 2 светлосиньо"}:new String[]{"Скорост (%)"};
+        int[][] values=f==MASK?new int[][]{{80,50,60,70,90,100},{14,6,10,18,22,26},{5,0,10,15,20,25,30,40,50,60,70},{100,30,50,70,90},{0,1,2}}:
+            f==STYLE?new int[][]{{24,16,20,28,32,36},{86,20,45,65,110,140,170},{75,0,30,50,100},{0,1,2}}:new int[][]{{100,80,90,110,120,130,140,150}};
+        for(int i=0;i<labels.length;i++)labels[i]+=" · "+smart.setting(f.name()+i,key,values[i][0]);
+        new AlertDialog.Builder(this).setTitle(f.title).setItems(labels,(d,i)->{
+            String pref=f.name()+i+(key==null?"":id(key));
+            String[] options=new String[values[i].length+1];
+            options[0]=key==null?"По подразбиране":"Следвай общата настройка";
+            for(int j=1;j<options.length;j++)options[j]=String.valueOf(values[i][j-1]);
+            new AlertDialog.Builder(this).setTitle(labels[i]).setItems(options,(dialog,n)->{
+                if(n==0)smart.options.edit().remove(pref).apply();
+                else smart.options.edit().putInt(pref,values[i][n-1]).apply();
+                if(key!=null)layers();
+                adjust(f,key);
+            }).show();
+        }).setNegativeButton("Готово",null).show();
+    }
+    private void layers(){
+        if(webPlayer==null || trailerPlayer)return;
+        if(mask!=null){root.removeView(mask);mask=null;}
+        if(smart.on(MASK,playbackKey)){
+            mask=new View(this);
+            FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(Math.max(1,root.getWidth()*smart.setting("MASK0",playbackKey,80)/100),
+                Math.max(1,root.getHeight()*smart.setting("MASK1",playbackKey,14)/100),Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);
+            lp.bottomMargin=root.getHeight()*smart.setting("MASK2",playbackKey,5)/100;
+            mask.setBackgroundColor((smart.setting("MASK3",playbackKey,100)*255/100<<24)|new int[]{0,0x444444,0x082348}[smart.setting("MASK4",playbackKey,0)]);
+            root.addView(mask,lp);
+        }
+        if(subtitleOverlay!=null){
+            boolean style=smart.on(STYLE,playbackKey);
+            subtitleOverlay.setTextSize(style?smart.setting("STYLE0",playbackKey,24):24);
+            subtitleOverlay.setTextColor(style?new int[]{Color.WHITE,Color.YELLOW,Color.CYAN}[smart.setting("STYLE3",playbackKey,0)]:Color.WHITE);
+            subtitleOverlay.setBackgroundColor(style?smart.setting("STYLE2",playbackKey,75)*255/100<<24:0xc0000000);
+            FrameLayout.LayoutParams lp=(FrameLayout.LayoutParams)subtitleOverlay.getLayoutParams();
+            lp.bottomMargin=dp(style?smart.setting("STYLE1",playbackKey,86):86);
+            subtitleOverlay.setLayoutParams(lp);
+            subtitleOverlay.bringToFront();
+        }
+        if(playerTime!=null)playerTime.bringToFront();
+        if(playerControls!=null)playerControls.bringToFront();
+        if(pointer!=null)pointer.bringToFront();
+        if(!movieSubtitle.isEmpty() && smart.on(VOICE,playbackKey))narrator.start(this,smart);
+        else narrator.release();
+    }
+    private void languages(){
+        WebView view=webPlayer;
+        view.evaluateJavascript("window.zenoLanguages=null;window.postMessage({channel:'"+mediaChannel+"',command:'languages'},'*')",null);
+        root.postDelayed(()->{
+            if(view!=webPlayer)return;
+            view.evaluateJavascript("JSON.stringify(window.zenoLanguages)",value->{
+                if(view!=webPlayer)return;
+                try{
+                    JSONObject obj=new JSONObject((String)new org.json.JSONTokener(value).nextValue());
+                    JSONArray list=obj.getJSONArray("list");
+                    String frame=obj.getString("frame");
+                    if(!frame.matches("[a-z0-9]+") || list.length()<1 || list.length()>20)throw new IllegalArgumentException();
+                    String[] labels=new String[list.length()];
+                    String last=smart.learned.getString("audio","");
+                    for(int i=0;i<labels.length;i++){
+                        String name=list.optString(i);
+                        labels[i]=name.isEmpty()?"Писта "+(i+1):name+(name.equals(last)?" · предпочитан":"");
+                    }
+                    new AlertDialog.Builder(this).setTitle("Аудио език").setItems(labels,(d,n)->{
+                        if(view!=webPlayer)return;
+                        if(list.optString(n).matches("[a-zA-Z-]{2,12}"))smart.learned.edit().putString("audio",list.optString(n)).apply();
+                        view.evaluateJavascript("window.postMessage({channel:'"+mediaChannel+"',command:'language',frame:'"+frame+"',index:"+n+"},'*')",null);
+                    }).show();
+                }catch(Exception e){toast("Плеърът не предоставя достъпни аудиописти.");}
+            });
+        },500);
+    }
+    private void markers(){
+        if(watchedTitle==null || !watchedTitle.subtitle.startsWith("Сезон ") || playbackDuration<300){
+            toast("Изисква се епизод с известно времетраене от поне 5 минути.");return;
+        }
+        final long pos=playbackPosition,len=playbackDuration;
+        String prefix="mark"+id(watchedTitle.title.split(" · Епизод ")[0]+watchedTitle.subtitle+"|"+len/300);
+        String episode=id(playbackKey);
+        java.util.ArrayList<String> labels=new java.util.ArrayList<>();
+        java.util.ArrayList<Runnable> actions=new java.util.ArrayList<>();
+        for(boolean intro:new boolean[]{true,false}){
+            String key=prefix+(intro?"I":"C");
+            long point=intro?pos:len-pos;
+            if(point>0 && point<Math.min(300,len/3)){
+                labels.add((intro?"Край на интро":"Начало на надписите")+" · "+pos+" сек.");
+                actions.add(()->smart.learned.edit().putLong(key+episode,point).apply());
+            }
+            List<Long> points=new java.util.ArrayList<>();
+            for(java.util.Map.Entry<String,?> e:smart.learned.getAll().entrySet())
+                if(e.getKey().startsWith(key) && !e.getKey().equals(key+episode))points.add((Long)e.getValue());
+            java.util.Collections.sort(points);
+            for(int i=2;i<points.size();i++)if(points.get(i)-points.get(i-2)<=5){
+                long target=intro?points.get(i-1):len-1;
+                if(pos<target && (intro || len-pos<=points.get(i-1)+5)){
+                    labels.add(intro?"Пропусни интрото до "+target+" сек.":"Пропусни надписите");
+                    actions.add(()->{if(webPlayer!=null)webPlayer.evaluateJavascript("window.postMessage({channel:'"+mediaChannel+"',command:'jump',target:"+target+",duration:"+len+"},'*')",null);});
+                }
+                break;
+            }
+        }
+        if(labels.isEmpty()){toast("Отбележете точка в началото или края на епизода.");return;}
+        new AlertDialog.Builder(this).setTitle("Отбелязване и пропускане").setItems(labels.toArray(new String[0]),(d,n)->actions.get(n).run()).show();
+    }
+
     private void showPlayerSettings() {
         root.removeCallbacks(hideControls);
         android.content.SharedPreferences prefs = getSharedPreferences("player_settings", MODE_PRIVATE);
@@ -1239,7 +1832,7 @@ public final class MainActivity extends Activity {
                             refreshPlayerTime();
                         })
                 .setNegativeButton("Затвори", null);
-        if (!trailerPlayer) settings.setPositiveButton("Качество", (dialog, which) -> chooseQuality());
+        if (!trailerPlayer) settings.setNeutralButton("Интелигентни функции",(d,n)->playMenu()).setPositiveButton("Качество", (dialog, which) -> chooseQuality());
         AlertDialog dialog = settings.create();
         dialog.setOnDismissListener(ignored -> { if (webPlayer != null) showPlayerControls(); });
         dialog.show();
@@ -1309,7 +1902,8 @@ public final class MainActivity extends Activity {
                     if (!loading.isShowing() || webPlayer != view || isFinishing()) return;
                     loading.dismiss();
                     String[] labels = new String[tracks.size() + 1];
-                    for (int i = 0; i < tracks.size(); i++) labels[i] = tracks.get(i).label;
+                    for (int i = 0; i < tracks.size(); i++) labels[i] = tracks.get(i).label+
+                            (smart.on(MATCH,playbackKey) && playbackDuration>=60 && id(tracks.get(i).url).equals(smart.learned.getString("track"+trackKey(),""))?" · последен избор":"");
                     labels[tracks.size()] = "Изключи външните субтитри";
                     AlertDialog.Builder dialog = new AlertDialog.Builder(this)
                             .setTitle(tracks.isEmpty() ? "Няма намерени български субтитри" : "Български субтитри")
@@ -1340,6 +1934,8 @@ public final class MainActivity extends Activity {
                     if (!loading.isShowing() || webPlayer != view || isFinishing()) return;
                     loading.dismiss();
                     movieSubtitle = vtt;
+                    trackId=id(track.url);
+                    if(smart.on(MATCH,playbackKey) && playbackDuration>=60)smart.learned.edit().putString("track"+trackKey(),trackId).apply();
                     applyMovieSubtitle(view);
                     hidePlayerControls();
                 });
@@ -1356,8 +1952,10 @@ public final class MainActivity extends Activity {
     }
 
     private void applyMovieSubtitle(WebView view) {
+        narrator.stop();
+        float delay=smart.on(OFFSET,playbackKey) && playbackDuration>=60 ? smart.learned.getInt(offsetKey(),0)/1000f:0;
         view.evaluateJavascript("window.postMessage({channel:'" + mediaChannel
-                + "',command:'subtitles',vtt:" + JSONObject.quote(movieSubtitle) + "},'*')", null);
+                + "',command:'subtitles',offset:" + delay + ",vtt:" + JSONObject.quote(movieSubtitle) + "},'*')", null);
         root.removeCallbacks(subtitleTick);
         if (subtitleOverlay == null && !movieSubtitle.isEmpty()) {
             subtitleOverlay = label("", 24, Color.WHITE, true);
@@ -1372,6 +1970,7 @@ public final class MainActivity extends Activity {
             root.addView(subtitleOverlay, params);
         }
         if (subtitleOverlay != null) subtitleOverlay.setVisibility(View.GONE);
+        layers();
         if (!movieSubtitle.isEmpty()) root.postDelayed(subtitleTick, 200);
     }
 
@@ -1379,11 +1978,14 @@ public final class MainActivity extends Activity {
         WebView view = webPlayer;
         if (view == null || movieSubtitle.isEmpty() || subtitleOverlay == null) return;
         String selection = movieSubtitle;
-        view.evaluateJavascript("window.zenoSubtitle || ''", value -> {
+        view.evaluateJavascript("[window.zenoSubtitle || '',!!window.zenoPaused,window.zenoSpeed||1]", value -> {
             if (view != webPlayer || movieSubtitle != selection || subtitleOverlay == null) return;
             try {
-                Object decoded = new org.json.JSONTokener(value).nextValue();
-                String text = decoded instanceof String ? (String) decoded : "";
+                JSONArray data=new JSONArray(value);
+                String text=data.optString(0);
+                if(activityResumed && !data.optBoolean(1) && smart.on(VOICE,playbackKey))
+                    narrator.cue(text,(float)data.optDouble(2,1)*smart.setting("VOICE0",playbackKey,100)/100f);
+                else narrator.cue("",1);
                 if (!TextUtils.equals(subtitleOverlay.getText(), text)) subtitleOverlay.setText(text);
                 subtitleOverlay.setVisibility(text.isEmpty() ? View.GONE : View.VISIBLE);
             } catch (org.json.JSONException ignored) {
@@ -1439,6 +2041,10 @@ public final class MainActivity extends Activity {
             String label = levels.optString(i).trim();
             if (label.isEmpty()) continue;
             if (i == choice.optInt("selected", -1)) checked = labels.size();
+            if(selected!=null && smart.on(QUALITY,playbackKey) && smart.on(HEALTH,playbackKey)){
+                Evidence e=smart.record("p."+provider(selected));
+                if(e.stableSamples>=2 && label.matches("(?i).*\\b"+e.stable+"p?\\b.*"))label+=" · стабилно при предишно гледане";
+            }
             labels.add(label.equalsIgnoreCase("auto") ? "Автоматично" : label);
             indices.add(i);
         }
@@ -1546,9 +2152,7 @@ public final class MainActivity extends Activity {
     }
 
     private void onBackPressedFromStop() {
-        closePlayer();
-        current = back.pop();
-        attach(current);
+        exitPlayback(true);
     }
 
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
@@ -1635,6 +2239,8 @@ public final class MainActivity extends Activity {
         root.removeCallbacks(subtitleTick);
         if (subtitleOverlay != null) root.removeView(subtitleOverlay);
         subtitleOverlay = null;
+        narrator.release();
+        if(mask!=null){root.removeView(mask);mask=null;}
         root.removeView(playerTime);
         playerTime = null;
         root.removeView(playerControls);
@@ -1668,13 +2274,12 @@ public final class MainActivity extends Activity {
             super.onBackPressed();
             return;
         }
-        closePlayer();
-        current = back.pop();
-        attach(current);
+        exitPlayback(true);
     }
 
     @Override protected void onPause() {
         activityResumed = false;
+        narrator.stop();
         if (root != null) root.removeCallbacks(clockTick);
         if (mediaSession != null) mediaSession.setActive(false);
         if (webPlayer != null && trailerPlayer) media("pause");
@@ -1695,6 +2300,8 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        current.cancel();
+        for(Screen old:back)old.cancel();
         closePlayer();
         network.shutdownNow();
         artwork.shutdownNow();

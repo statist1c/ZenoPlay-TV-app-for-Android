@@ -2,9 +2,17 @@
 
 ZenoPlay TV is an Android TV and Google TV app for browsing movies and series with a remote. The interface is in Bulgarian.
 
-## Version 1.6.0
+## Version 1.7.0 · Smart Engine Update
 
-- **Начало**, **Филми**, **Сериали** and **Търсене** combine results from [ZenoPlay](https://zenoplay.to/), [Filmi9](https://filmi9.com/), [Filmizip](https://filmizip.com/) and [VsichkiFilmi](https://vsichkifilmi.net/). Pages load on demand. Genres, collections, year archives and top charts keep their existing ZenoPlay indexes.
+[Signed APK](https://github.com/statist1c/ZenoPlay-TV-app-for-Android/releases/download/1.7.0/ZenoPlay-TV.apk) · [Подробен отчет и ограничения](docs/SMART-ENGINE.md) · [Проверка на Android TV и Fire TV](docs/TV-CHECKS.md)
+
+Open **Настройки → Интелигентни функции → Статистика и научени предпочитания** for local playback statistics. The numbered player grid separates observed reliability from optional personal quality ratings. A confirmed 404 or 410 for a selected player document hides that entry for six hours. **Обнови наличността** clears these entries for the title and reloads the list.
+
+Use **⚙ → Интелигентни функции** during playback for title-specific options. Manual masking, external subtitle timing memory and Bulgarian subtitle narration are experimental and off by default. Narration requires an installed offline Bulgarian voice. There is no automatic speech translation, OCR or audio normalization. No AI models are bundled or downloaded. Physical TV tests for 1.7.0 are pending. Hardware reports below refer to previous versions.
+
+## Catalog
+
+- **Начало**, **Филми** and **Сериали** combine results from [ZenoPlay](https://zenoplay.to/), [Filmi9](https://filmi9.com/), [Filmizip](https://filmizip.com/) and [VsichkiFilmi](https://vsichkifilmi.net/). Pages load on demand. Search uses the first three sources. VsichkiFilmi still contributes catalog entries and known matches. Selected genres combine all four sources. The collection index and year results also include Filmizip. TOP uses matching entries from the year catalog.
 - The app matches titles by type, year, title or matching artwork, and checks TMDB IDs when available. It combines matching seasons and episodes and removes repeated players. Different translations or release years can still cause separate entries.
 - **BG Player** has priority when available. Other options follow the quality stated by the provider. Unlabelled streams have no guaranteed resolution. Recognized **CAM** recordings come last.
 - New sources use the in-app player with popup restrictions and a filter for known advertising domains. Embedded ads, verification prompts and provider restrictions can still occur. Availability depends on each site and the TV’s WebView.
@@ -12,7 +20,7 @@ ZenoPlay TV is an Android TV and Google TV app for browsing movies and series wi
 
 ## Features
 
-- Browse movies and series in a poster grid, or explore genres and collections. Use **Филми по години** or **Сериали по години** to browse by the year shown under each poster. Year results fill four poster rows per page when enough titles remain.
+- Browse movies and series in a poster grid, or explore genres and collections. Use **Филми по години** or **Сериали по години** to browse by the year shown under each poster. Choose 4, 6 (default) or 8 rows under **Настройки → Размер на каталога**. Page numbers show recently discovered pages.
 - Search by title and rerun up to 20 recent searches saved on the TV. On a series page, browse seasons from left to right and pick an episode to see its players.
 - Browse **ТОП Заглавия** by year. The list uses TMDB popularity and viewer ratings and shows matching movies available in ZenoPlay.
 - Open **Trailer** on the right of a movie page to watch its trailer in the app, where YouTube allows embedding.

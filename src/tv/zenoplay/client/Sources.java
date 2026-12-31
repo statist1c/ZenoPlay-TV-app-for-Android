@@ -29,7 +29,7 @@ final class Sources {
     }
 
     static final class Choice {
-        final String title, url, subtitle;
+        final String title, url, subtitle, quality;
         final boolean primary;
         final int rank;
         Choice(String name, String url, String group, String quality, boolean primary) {
@@ -39,6 +39,7 @@ final class Sources {
                     hint.matches(".*\\b(1080p?|full ?hd|fhd)\\b.*") ? 3 :
                     hint.matches(".*\\b(720p?|hd)\\b.*") ? 2 : 1;
             rank = cam ? 0 : primary && group.equals("bg") ? 100 : resolution * 2 + (primary ? 1 : 0);
+            this.quality = quality.matches("(?i)[0-9a-z -]{1,14}") ? quality : "";
             this.title = name;
             this.url = url;
             this.subtitle = group;
@@ -49,6 +50,7 @@ final class Sources {
     static final class Clip {
         final String url;
         String zeno, movieId = "";
+        boolean refreshed;
         final List<Choice> extra = new ArrayList<>();
         Clip(String url) { this.url = url; }
 
@@ -79,10 +81,10 @@ final class Sources {
             if (host.equals("vidsrc.sh")) name = "vidsrc";
             if (host.startsWith("abstream.")) name = "abstream";
             if (!p.primary && originals.contains(name)) continue;
-            if (seen.contains(name) || seen.contains(p.url) || (!p.url.startsWith(ZIP) && seen.contains(host))) continue;
-            seen.add(name);
+            String variant = name+"|"+host+"|"+p.subtitle+"|"+p.quality;
+            if (seen.contains(variant) || seen.contains(p.url)) continue;
+            seen.add(variant);
             seen.add(p.url);
-            seen.add(host);
             result.add(p);
         }
         return result;
@@ -136,6 +138,11 @@ final class Sources {
             JSONObject entry = i < 0 ? video : list.optJSONObject(i);
             if (entry == null) continue;
             String url = entry.optString(i < 0 ? "videoUrl" : "url");
+            if (i < 0 && list != null) {
+                boolean listed=false;
+                for (int k=0;k<list.length();k++) if (list.optJSONObject(k)!=null && url.equals(list.optJSONObject(k).optString("url"))) listed=true;
+                if (listed) continue;
+            }
             if (!https(url) || url.contains("\\") || url.startsWith(ZIP)) continue;
             String host = URI.create(url).getHost();
             if (adHost(host) || host.equals("bysekoze.com") || host.endsWith(".bysekoze.com")) continue;
@@ -235,15 +242,15 @@ final class Sources {
         for (String link : known) {
             if (link.equals(item.url) || !URI.create(link).getHost().equals(URI.create(search).getHost())) continue;
             try { docs.add(fetch(link)); } catch (IOException ignored) {}
-            if (docs.size() >= (movie(item.url) ? 2 : 6)) break;
+            if (docs.size() >= (movie(item.url) ? 4 : 8)) break;
         }
-        if (!docs.isEmpty()) return docs;
+        if (!docs.isEmpty() || search.equals(ALL)) return docs;
         for (Item other : parse(fetch(search))) {
             if (movie(item.url) != movie(other.url) || !key(base(other.title)).equals(query)
                     || !item.subtitle.equals(other.subtitle) || item.url.equals(other.url)) continue;
             remember(other);
             try { docs.add(fetch(other.url)); } catch (IOException ignored) {}
-            if (docs.size() >= (movie(item.url) ? 2 : 6)) break;
+            if (docs.size() >= (movie(item.url) ? 4 : 8)) break;
         }
         return docs;
     }
@@ -291,9 +298,10 @@ final class Sources {
         } else if (!year(item.subtitle).isEmpty()) {
             String[] searches = urls(base(item.title),movie(url));
             List<Callable<List<Document>>> jobs = new ArrayList<>();
+            if (hasSource(item,ALL)) searches[3]=ALL;
             for (String search : searches) {
-                if (URI.create(search).getHost().equals(URI.create(url).getHost())) continue;
-                if (search.startsWith(ALL) && !hasSource(item,ALL)) continue;
+                if (search == null) continue;
+                if (URI.create(search).getHost().equals(URI.create(url).getHost()) && alternatives(item).size()<2) continue;
                 jobs.add(() -> matches(search,item));
             }
             for (List<Document> docs : parallel(jobs,6)) {
