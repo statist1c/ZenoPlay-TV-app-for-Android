@@ -642,7 +642,7 @@ public final class MainActivity extends Activity {
             if(on)webViewChecked=false;
         });
         pane.addView(check);
-        setting(pane,"▤   Промени  ·  ZenoPlay TV 1.7.1",this::showChanges);
+        setting(pane,"▤   Промени  ·  ZenoPlay TV 1.7.2",this::showChanges);
         show(shell);pane.requestFocus();
     }
 
@@ -705,7 +705,7 @@ public final class MainActivity extends Activity {
     private String diagnostics(){
         Evidence total=smart.record("total");
         int loads=smart.events.getInt("loads",0);
-        StringBuilder log=new StringBuilder("ZenoPlay TV 1.7.1 · Android API "+android.os.Build.VERSION.SDK_INT);
+        StringBuilder log=new StringBuilder("ZenoPlay TV 1.7.2 · Android API "+android.os.Build.VERSION.SDK_INT);
         log.append("\nУспешни стартове · ").append(total.ok).append("    Неуспешни · ").append(total.failed)
             .append("\n404/410 · ").append(total.missing).append("    Временни проблеми · ").append(total.temporary)
             .append("\nБлокирания · ").append(total.stalls).append("    Буферирания · ").append(total.buffers)
@@ -1312,8 +1312,9 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void registerProgress(WebView view, String key) {
-        String expectedOrigin = playbackUrl.startsWith(Catalog.ZIP) ? "https://filmizip.com" : "https://zenoplay.to";
+    private void registerProgress(WebView view, String key, String page) {
+        String expectedOrigin = !page.isEmpty() ? "https://" + Uri.parse(page).getHost()
+                : playbackUrl.startsWith(Catalog.ZIP) ? "https://filmizip.com" : "https://zenoplay.to";
         WebViewCompat.addWebMessageListener(view, "zenoProgress", Collections.singleton(expectedOrigin),
                 (source, message, origin, mainFrame, reply) -> {
                     if (!mainFrame || source != webPlayer
@@ -1438,10 +1439,14 @@ public final class MainActivity extends Activity {
                     .replace("__RESUME_AT__", Long.toString(resumeAt))
                     .replace("__RESUME_DURATION__", Long.toString(resumeDuration));
         }
+        final String moviePage = trailerPlayer || selected == null ? "" : selected.moviePage;
+        if (!moviePage.isEmpty()) {
+            script = "if(window===window.top || location.href===" + JSONObject.quote(sourceUrl) + "){" + script + "}";
+        }
         scriptReady = !trailerPlayer && registerPlayerScript(view, script);
         if (scriptReady && supportsProgress()) {
             try {
-                registerProgress(view, progressKey);
+                registerProgress(view, progressKey, moviePage);
             } catch (RuntimeException | LinkageError unsupported) {
                 android.util.Log.w("ZenoPlay", "Playback progress bridge unavailable", unsupported);
             }
@@ -1518,11 +1523,40 @@ public final class MainActivity extends Activity {
                         .replace("__ORIGIN__", Uri.encode(origin));
             }
         }
-        view.loadDataWithBaseURL(origin, html, "text/html", "UTF-8", null);
+        if (moviePage.isEmpty()) {
+            view.loadDataWithBaseURL(origin, html, "text/html", "UTF-8", null);
+        } else {
+            toast("Зареждане на плеъра…");
+            view.setAlpha(0f);
+            view.loadUrl(moviePage);
+            try (Scanner scanner = new Scanner(getResources().openRawResource(R.raw.movie_page), "UTF-8")) {
+                String focus = scanner.useDelimiter("\\A").next()
+                        .replace("__NUMBER__", Integer.toString(selected.playerNumber))
+                        .replace("__EMBED__", JSONObject.quote(sourceUrl))
+                        .replace("__PAGE__", JSONObject.quote(moviePage));
+                focusMovie(view, focus, 60);
+            }
+        }
         if (!trailerPlayer) checkPlayerWebView();
     }
 
     private boolean webViewChecked;
+
+    private void focusMovie(WebView view, String script, int remaining) {
+        if (webPlayer != view) return;
+        view.evaluateJavascript(script, result -> {
+            if (webPlayer != view) return;
+            if ("true".equals(result)) {
+                view.setAlpha(1f);
+                toast("Ако се появи ▶ за потвърждение, натисни ОК.");
+            } else if (remaining > 0) {
+                view.postDelayed(() -> focusMovie(view, script, remaining-1), 250);
+            } else {
+                toast("Плеърът не се зареди. Избери друг плеър.");
+                exitPlayback(false);
+            }
+        });
+    }
 
     private void checkPlayerWebView() {
         if (webViewChecked || !getPreferences(MODE_PRIVATE).getBoolean("webViewCheck", true)) return;

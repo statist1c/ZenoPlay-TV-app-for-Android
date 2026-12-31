@@ -52,6 +52,8 @@ public final class CatalogTest {
         for(String site:new String[]{NINE,ALL})combined.include(Jsoup.parse(htmlData,site+"film/demo"));
         List<Choice> merged=combined.clips.get("").resolve();
         check(merged.size()==2 && merged.get(0).url.equals(voe) && merged.get(1).url.equals(byse));
+        check(merged.get(0).moviePage.isEmpty());
+        check(merged.get(1).moviePage.equals(ALL+"film/demo") && merged.get(1).playerNumber==2);
         check(Evidence.error(voe,byse,404,true,false)==0);
         Page different=new Page(new String[0],null);
         different.add(new Item("Avengers: Doomsday",ALL+"film/demo","","2026"));

@@ -30,6 +30,8 @@ final class Sources {
 
     static final class Choice {
         final String title, url, subtitle, quality;
+        String moviePage = "";
+        int playerNumber;
         final boolean primary;
         final int rank;
         Choice(String name, String url, String group, String quality, boolean primary) {
@@ -70,6 +72,14 @@ final class Sources {
         // Keep the original integration for equivalent providers when it is not CAM.
         Set<String> originals = new HashSet<>();
         for (Choice c : choices) if (c.rank > 0 && c.primary) originals.add(key(c.title));
+        // Prefer the original VsichkiFilmi page for the same Byse movie embed.
+        for (Choice c : choices) if (c.moviePage.startsWith(NINE)) {
+            for (Choice other : choices) if (other.url.equals(c.url) && other.moviePage.startsWith(ALL)) {
+                c.moviePage = other.moviePage;
+                c.playerNumber = other.playerNumber;
+                break;
+            }
+        }
         Collections.sort(choices, (a,b) -> Integer.compare(b.rank,a.rank));
         Set<String> seen = new HashSet<>();
         List<Choice> result = new ArrayList<>();
@@ -132,7 +142,7 @@ final class Sources {
         throw new JSONException("No title data");
     }
 
-    private void video(Clip clip, JSONObject video, String quality) {
+    private void video(Clip clip, JSONObject video, String quality, String pageUrl) {
         JSONArray list = video.optJSONArray("sources");
         for (int i = -1; i < (list == null ? 0 : list.length()); i++) {
             JSONObject entry = i < 0 ? video : list.optJSONObject(i);
@@ -156,7 +166,13 @@ final class Sources {
             if (host.equals("youtu.be") || host.endsWith("youtube.com")) continue;
             String name = i < 0 ? host : entry.optString("name",host);
             if (name.isEmpty()) name = host;
-            clip.extra.add(new Choice(name,url,"",entry.optString("quality",quality),false));
+            Choice choice = new Choice(name,url,"",entry.optString("quality",quality),false);
+            if (host.equals("bysekoze.com") && external(pageUrl) && movie(pageUrl)
+                    && (pageUrl.startsWith(ALL) || pageUrl.startsWith(NINE))) {
+                choice.moviePage = pageUrl;
+                choice.playerNumber = Math.max(1,i+1);
+            }
+            clip.extra.add(choice);
         }
     }
 
@@ -172,7 +188,7 @@ final class Sources {
         }
         String quality = obj.optString("quality");
         if (movie(url)) {
-            video(clip("",url),obj,quality);
+            video(clip("",url),obj,quality,url);
             return;
         }
         JSONArray episodes = obj.optJSONArray("episodes");
@@ -181,7 +197,7 @@ final class Sources {
             JSONObject ep = episodes.optJSONObject(i);
             if (ep == null) continue;
             int n = ep.optInt("episodeNumber",-1);
-            if (n > 0) video(clip(season+":"+n,url+"#ep"+n),ep,quality);
+            if (n > 0) video(clip(season+":"+n,url+"#ep"+n),ep,quality,"");
         }
         JSONArray siblings = obj.optJSONArray("siblings");
         for (int i=0; siblings != null && i<siblings.length(); i++) {

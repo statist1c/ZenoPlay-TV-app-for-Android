@@ -2,11 +2,17 @@
 
 ZenoPlay TV is an Android TV and Google TV app for browsing movies and series with a remote. The interface is in Bulgarian.
 
+## Version 1.7.2 · Byse playback
+
+[Download signed APK 1.7.2](https://github.com/statist1c/ZenoPlay-TV-app-for-Android/releases/download/1.7.2/ZenoPlay-TV.apk)
+
+For Byse movies, ZenoPlay opens the original movie page and selects its player automatically. If the provider asks for human confirmation, press OK on the visible play button. The Android TV emulator reached that prompt on VsichkiFilmi. Playback beyond the prompt and Filmi9 remain unverified.
+
 ## Version 1.7.1 · Smart Engine Update
 
 This patch restores Byse embed links listed by Filmi9 and VsichkiFilmi. Identical player URLs appear once. Provider availability and playback can vary.
 
-[Signed APK](https://github.com/statist1c/ZenoPlay-TV-app-for-Android/releases/download/1.7.1/ZenoPlay-TV.apk) · [Подробен отчет и ограничения](docs/SMART-ENGINE.md) · [Проверка на Android TV и Fire TV](docs/TV-CHECKS.md)
+[Previous APK 1.7.1](https://github.com/statist1c/ZenoPlay-TV-app-for-Android/releases/download/1.7.1/ZenoPlay-TV.apk) · [Подробен отчет и ограничения](docs/SMART-ENGINE.md) · [Проверка на Android TV и Fire TV](docs/TV-CHECKS.md)
 
 Open **Настройки → Интелигентни функции → Статистика и научени предпочитания** for local playback statistics. The numbered player grid separates observed reliability from optional personal quality ratings. A confirmed 404 or 410 for a selected player document hides that entry for six hours. **Обнови наличността** clears these entries for the title and reloads the list.
 

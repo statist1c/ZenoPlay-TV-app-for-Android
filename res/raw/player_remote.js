@@ -70,6 +70,8 @@
             v.play().then(stopAutoplay, () => {});
             return;
         }
+        // Leave Byse confirmation to the viewer's remote.
+        if (window.location && window.location.hostname === 'bysekoze.com') return;
         const button = document.querySelector('.jw-display-icon-container .jw-icon-display, ' +
             '.vjs-big-play-button, .plyr__control--overlaid, button[aria-label="Play" i]');
         if (button && !attemptedButton && button.getClientRects().length &&
