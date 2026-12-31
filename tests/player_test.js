@@ -40,7 +40,7 @@ send('jump',{duration:600,target:90});assert.equal(video.currentTime,90);
 console.log('Frame, progress, buffering, pause, seek, subtitle and language checks passed');
 
 // Byse resume dialog appears late, then releases the remote after either choice.
-for (const restart of [false,true]) {
+for (const named of [false,true]) for (const restart of [false,true]) {
     const signals=[], timers=[], clicks=[];
     const bridge={postMessage:s=>signals.push(s)};
     const win={top:{},zenoResumePrompt:bridge,addEventListener(){},setInterval(fn,ms){timers.push([ms,fn]);}};
@@ -51,7 +51,8 @@ for (const restart of [false,true]) {
         toggleAttribute(k,v){this.marked=v;}, removeAttribute(){this.marked=false;},
         click(){clicks.push(textContent);visible=false;}
     }));
-    const doc={...document,querySelectorAll:()=>buttons};
+    const actions={querySelector:s=>buttons[s.endsWith('--primary')?0:1]};
+    const doc={...document,querySelectorAll:s=>s==='.jw8-resume__actions' ? (named?[actions]:[]) : (named?[]:buttons)};
     vm.runInNewContext(script,{window:win,document:doc,getComputedStyle:()=>({visibility:'visible'})});
     const tick=timers.find(([ms])=>ms===350)[1];
     const press=data=>bridge.onmessage({data});

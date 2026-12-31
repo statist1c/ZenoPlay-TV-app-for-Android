@@ -77,6 +77,8 @@ public final class MainActivity extends Activity {
     private Screen current;
     private WebView webPlayer;
     private androidx.webkit.JavaScriptReplyProxy resumePrompt;
+    private View resumeMarker;
+    private boolean bysePlayer;
     private int promptKey = KeyEvent.KEYCODE_UNKNOWN;
     private MediaSession mediaSession;
     private LinearLayout playerControls;
@@ -644,7 +646,7 @@ public final class MainActivity extends Activity {
             if(on)webViewChecked=false;
         });
         pane.addView(check);
-        setting(pane,"▤   Промени  ·  ZenoPlay TV 1.7.3",this::showChanges);
+        setting(pane,"▤   Промени  ·  ZenoPlay TV 1.7.4",this::showChanges);
         show(shell);pane.requestFocus();
     }
 
@@ -707,7 +709,7 @@ public final class MainActivity extends Activity {
     private String diagnostics(){
         Evidence total=smart.record("total");
         int loads=smart.events.getInt("loads",0);
-        StringBuilder log=new StringBuilder("ZenoPlay TV 1.7.3 · Android API "+android.os.Build.VERSION.SDK_INT);
+        StringBuilder log=new StringBuilder("ZenoPlay TV 1.7.4 · Android API "+android.os.Build.VERSION.SDK_INT);
         log.append("\nУспешни стартове · ").append(total.ok).append("    Неуспешни · ").append(total.failed)
             .append("\n404/410 · ").append(total.missing).append("    Временни проблеми · ").append(total.temporary)
             .append("\nБлокирания · ").append(total.stalls).append("    Буферирания · ").append(total.buffers)
@@ -1380,6 +1382,7 @@ public final class MainActivity extends Activity {
     private void observe(JSONObject progress,long extra){
         watchedSession+=extra;
         if(!started){
+            clearResumeMarker();
             started=true;
             smart.health.edit().remove(entry(playbackKey,selected)).apply();
             if(smart.on(RESUME,playbackKey))smart.learned.edit().remove("done"+id(playbackKey)).putString("last"+id(playbackKey),provider(selected)).apply();
@@ -1442,18 +1445,24 @@ public final class MainActivity extends Activity {
                     .replace("__RESUME_DURATION__", Long.toString(resumeDuration));
         }
         final String moviePage = trailerPlayer || selected == null ? "" : selected.moviePage;
+        bysePlayer = !trailerPlayer && sourceUrl.startsWith("https://bysekoze.com/e/");
         if (!moviePage.isEmpty()) {
-            script = "if(window===window.top || location.href===" + JSONObject.quote(sourceUrl) + "){" + script + "}";
+            String embed = Uri.parse(sourceUrl).buildUpon().clearQuery().fragment(null).build().toString();
+            script = "if(window===window.top || location.origin+location.pathname===" + JSONObject.quote(embed) + "){" + script + "}";
         }
         resumePrompt = null;
         promptKey = KeyEvent.KEYCODE_UNKNOWN;
-        if (!trailerPlayer && sourceUrl.startsWith("https://bysekoze.com/e/") && supportsProgress()) {
+        if (bysePlayer && supportsProgress()) {
             String origin = "https://bysekoze.com";
             try {
                 WebViewCompat.addWebMessageListener(view, "zenoResumePrompt", Collections.singleton(origin),
                         (source, message, sender, main, reply) -> {
                             if (source != webPlayer || main || !origin.equals(sender.toString())) return;
                             if ("open".equals(message.getData())) {
+                                if (resumeMarker != null) {
+                                    reply.postMessage(resumeMarker.getX() < root.getWidth()/2f ? "left" : "right");
+                                    clearResumeMarker();
+                                }
                                 resumePrompt = reply;
                                 hidePlayerControls();
                             } else if ("closed".equals(message.getData()) && resumePrompt == reply) {
@@ -1920,7 +1929,29 @@ public final class MainActivity extends Activity {
         if (activityResumed) root.postDelayed(clockTick, 1000);
     }
 
+    private void clearResumeMarker() {
+        if (resumeMarker != null) root.removeView(resumeMarker);
+        resumeMarker = null;
+    }
+
+    // Some TV WebViews display the iframe but never report the dialog.
+    // Mark the two button centres in the provider's 360 CSS-pixel desktop layout.
+    private void markByseChoice(boolean right) {
+        clearResumeMarker();
+        View marker = new View(this);
+        android.graphics.drawable.GradientDrawable border = new android.graphics.drawable.GradientDrawable();
+        border.setCornerRadius(dp(12));
+        border.setStroke(dp(3), ACCENT);
+        marker.setBackground(border);
+        root.addView(marker, new FrameLayout.LayoutParams(dp(150), dp(40)));
+        marker.setX(root.getWidth()/2f + (right ? dp(82) : -dp(82)) - dp(150)/2f);
+        marker.setY(root.getHeight()/2f + dp(31) - dp(40)/2f);
+        resumeMarker = marker;
+        root.postDelayed(() -> { if (resumeMarker == marker) clearResumeMarker(); }, 10000);
+    }
+
     private void showPlayerControls() {
+        clearResumeMarker();
         if (playerControls == null) return;
         if (!playerControls.isShown()) {
             playerControls.setVisibility(View.VISIBLE);
@@ -2236,14 +2267,27 @@ public final class MainActivity extends Activity {
         }
         if (!down && promptKey == key && key != KeyEvent.KEYCODE_UNKNOWN) {
             promptKey = KeyEvent.KEYCODE_UNKNOWN;
-            if (select && !event.isCanceled() && resumePrompt != null) resumePrompt.postMessage("ok");
+            if (select && !event.isCanceled()) {
+                if (resumePrompt != null) resumePrompt.postMessage("ok");
+                else if (resumeMarker != null) {
+                    float x = resumeMarker.getX() + dp(150)/2f;
+                    float y = resumeMarker.getY() + dp(40)/2f;
+                    clearResumeMarker();
+                    tapPlayer(x, y);
+                }
+            }
             return true;
         }
-        if (resumePrompt != null && !playerControls.isShown()
+        boolean fallback = bysePlayer && !started && webPlayer.getAlpha() > 0 && (!select || resumeMarker != null);
+        if ((resumePrompt != null || fallback) && !playerControls.isShown()
                 && (select || key == KeyEvent.KEYCODE_DPAD_LEFT || key == KeyEvent.KEYCODE_DPAD_RIGHT)) {
             if (down && event.getRepeatCount() == 0) {
                 promptKey = key;
-                if (!select) resumePrompt.postMessage(key == KeyEvent.KEYCODE_DPAD_LEFT ? "left" : "right");
+                if (!select) {
+                    boolean right = key == KeyEvent.KEYCODE_DPAD_RIGHT;
+                    if (resumePrompt != null) resumePrompt.postMessage(right ? "right" : "left");
+                    else markByseChoice(right);
+                }
             }
             return true;
         }
@@ -2319,12 +2363,17 @@ public final class MainActivity extends Activity {
         root.removeView(webPlayer);
         webPlayer.stopLoading();
         webPlayer.destroy();
+        clearResumeMarker();
         resumePrompt = null;
         webPlayer = null;
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
 
     @Override public void onBackPressed() {
+        if (resumeMarker != null) {
+            clearResumeMarker();
+            return;
+        }
         if (pointer != null) {
             root.removeView(pointer);
             pointer = null;

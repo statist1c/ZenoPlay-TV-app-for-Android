@@ -15,15 +15,23 @@
     let reportedStall = false;
 
     // The provider owns the resume decision. Only a viewer's OK activates it.
-    if (window.zenoResumePrompt && window !== window.top) {
+    function bindResumePrompt() {
+        if (!window.zenoResumePrompt || window === window.top) return;
         const bridge = window.zenoResumePrompt;
         let choices = [], index = 0;
         const css = document.createElement('style');
         css.textContent = '[data-zeno-choice]{outline:5px solid #00ffe1!important;outline-offset:4px!important;box-shadow:0 0 0 4px #001825!important}';
         function findChoices() {
+            const visible = b => b && !b.disabled && b.getClientRects().length &&
+                getComputedStyle(b).visibility === 'visible';
+            for (const actions of document.querySelectorAll('.jw8-resume__actions')) {
+                const primary = actions.querySelector('button.jw8-resume__button--primary');
+                const restart = actions.querySelector('button.jw8-resume__button--ghost');
+                if (visible(primary) && visible(restart)) return [primary,restart];
+            }
             const buttons = Array.from(document.querySelectorAll('button,[role="button"]'));
             const find = text => buttons.find(b => b.textContent.trim().toLowerCase() === text &&
-                !b.disabled && b.getClientRects().length && getComputedStyle(b).visibility === 'visible');
+                visible(b));
             const left = find('continue'), right = find('start over');
             if (!left || !right) return [];
             for (let p = left.parentElement; p && p !== document.body; p = p.parentElement) {
@@ -60,6 +68,10 @@
         window.setInterval(update, 350);
         window.addEventListener('pagehide', () => bridge.postMessage('closed'));
     }
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', bindResumePrompt, {once:true});
+    } else bindResumePrompt();
 
     function watchPlayback() {
         const v = video();
