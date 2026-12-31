@@ -642,7 +642,7 @@ public final class MainActivity extends Activity {
             if(on)webViewChecked=false;
         });
         pane.addView(check);
-        setting(pane,"▤   Промени  ·  ZenoPlay TV 1.7.0",this::showChanges);
+        setting(pane,"▤   Промени  ·  ZenoPlay TV 1.7.1",this::showChanges);
         show(shell);pane.requestFocus();
     }
 
@@ -705,7 +705,7 @@ public final class MainActivity extends Activity {
     private String diagnostics(){
         Evidence total=smart.record("total");
         int loads=smart.events.getInt("loads",0);
-        StringBuilder log=new StringBuilder("ZenoPlay TV 1.7.0 · Android API "+android.os.Build.VERSION.SDK_INT);
+        StringBuilder log=new StringBuilder("ZenoPlay TV 1.7.1 · Android API "+android.os.Build.VERSION.SDK_INT);
         log.append("\nУспешни стартове · ").append(total.ok).append("    Неуспешни · ").append(total.failed)
             .append("\n404/410 · ").append(total.missing).append("    Временни проблеми · ").append(total.temporary)
             .append("\nБлокирания · ").append(total.stalls).append("    Буферирания · ").append(total.buffers)

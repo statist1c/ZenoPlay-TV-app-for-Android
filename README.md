@@ -2,13 +2,15 @@
 
 ZenoPlay TV is an Android TV and Google TV app for browsing movies and series with a remote. The interface is in Bulgarian.
 
-## Version 1.7.0 · Smart Engine Update
+## Version 1.7.1 · Smart Engine Update
 
-[Signed APK](https://github.com/statist1c/ZenoPlay-TV-app-for-Android/releases/download/1.7.0/ZenoPlay-TV.apk) · [Подробен отчет и ограничения](docs/SMART-ENGINE.md) · [Проверка на Android TV и Fire TV](docs/TV-CHECKS.md)
+This patch restores Byse embed links listed by Filmi9 and VsichkiFilmi. Identical player URLs appear once. Provider availability and playback can vary.
+
+[Signed APK](https://github.com/statist1c/ZenoPlay-TV-app-for-Android/releases/download/1.7.1/ZenoPlay-TV.apk) · [Подробен отчет и ограничения](docs/SMART-ENGINE.md) · [Проверка на Android TV и Fire TV](docs/TV-CHECKS.md)
 
 Open **Настройки → Интелигентни функции → Статистика и научени предпочитания** for local playback statistics. The numbered player grid separates observed reliability from optional personal quality ratings. A confirmed 404 or 410 for a selected player document hides that entry for six hours. **Обнови наличността** clears these entries for the title and reloads the list.
 
-Use **⚙ → Интелигентни функции** during playback for title-specific options. Manual masking, external subtitle timing memory and Bulgarian subtitle narration are experimental and off by default. Narration requires an installed offline Bulgarian voice. There is no automatic speech translation, OCR or audio normalization. No AI models are bundled or downloaded. Physical TV tests for 1.7.0 are pending. Hardware reports below refer to previous versions.
+Use **⚙ → Интелигентни функции** during playback for title-specific options. Manual masking, external subtitle timing memory and Bulgarian subtitle narration are experimental and off by default. Narration requires an installed offline Bulgarian voice. There is no automatic speech translation, OCR or audio normalization. No AI models are bundled or downloaded. Physical TV tests for 1.7.1 are pending. Hardware reports below refer to previous versions.
 
 ## Catalog
 

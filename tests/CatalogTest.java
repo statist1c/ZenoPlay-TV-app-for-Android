@@ -40,6 +40,24 @@ public final class CatalogTest {
         check(ordered.get(1).title.equals("Movie 4K") && ordered.get(2).title.equals("Full"));
         check(ordered.get(3).title.equals("Movie") && ordered.get(4).title.equals("VidSrc") && ordered.get(5).rank==0);
 
+        // A primary video can also be the first member of the sources array.
+        String voe="https://voe.sx/e/demo", byse="https://bysekoze.com/e/demo2";
+        org.json.JSONArray variants=new org.json.JSONArray();
+        for(String url:new String[]{voe,byse,"https://bysekoze.com/go/ad","https://ads.bysekoze.com/e/ad",
+                "https://bysekoze.com/e/id?redirect=ad","https://doubleclick.net/e/ad"})
+            variants.put(new org.json.JSONObject().put("url",url));
+        String json="{\"movie\":{\"_id\":\"demo\",\"videoUrl\":\""+voe+"\",\"sources\":"+variants+"}}";
+        String htmlData="<script>self.__next_f.push([1,"+org.json.JSONObject.quote(json)+"])</script>";
+        Sources combined=new Sources();
+        for(String site:new String[]{NINE,ALL})combined.include(Jsoup.parse(htmlData,site+"film/demo"));
+        List<Choice> merged=combined.clips.get("").resolve();
+        check(merged.size()==2 && merged.get(0).url.equals(voe) && merged.get(1).url.equals(byse));
+        check(Evidence.error(voe,byse,404,true,false)==0);
+        Page different=new Page(new String[0],null);
+        different.add(new Item("Avengers: Doomsday",ALL+"film/demo","","2026"));
+        different.add(new Item("Doomsday Avengers",ZIP+"filmi/2-other.html","","2026"));
+        check(different.carry.size()==2);
+
         Sources series = new Sources();
         series.include(Jsoup.parse("<main><a class=episode-card href=/episode/a/ data-season-number=2 data-episode-number=3></a></main>",ROOT+"tv-show/test/"));
         series.include(Jsoup.parse("<h1>Тест Сезон 2</h1><div class=tabs-block__series>"

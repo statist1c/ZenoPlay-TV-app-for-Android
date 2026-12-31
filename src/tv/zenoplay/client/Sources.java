@@ -144,8 +144,15 @@ final class Sources {
                 if (listed) continue;
             }
             if (!https(url) || url.contains("\\") || url.startsWith(ZIP)) continue;
-            String host = URI.create(url).getHost();
-            if (adHost(host) || host.equals("bysekoze.com") || host.endsWith(".bysekoze.com")) continue;
+            URI embed = URI.create(url);
+            String host = embed.getHost().toLowerCase(Locale.ROOT);
+            if (adHost(host)) continue;
+            // Accept the provider's embedded player only, not landing pages or redirects.
+            if (host.equals("bysekoze.com") || host.endsWith(".bysekoze.com")) {
+                if (!host.equals("bysekoze.com") || embed.getPort()!=-1
+                        || !embed.getRawPath().matches("/e/[A-Za-z0-9_-]+/?")
+                        || embed.getRawQuery()!=null || embed.getRawFragment()!=null) continue;
+            }
             if (host.equals("youtu.be") || host.endsWith("youtube.com")) continue;
             String name = i < 0 ? host : entry.optString("name",host);
             if (name.isEmpty()) name = host;
