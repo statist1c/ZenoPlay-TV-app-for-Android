@@ -2,6 +2,12 @@
 
 ZenoPlay TV is an Android TV and Google TV app for browsing movies and series with a remote. The interface is in Bulgarian.
 
+## Version 1.7.5 · Home screen rows
+
+[Download signed APK 1.7.5](https://github.com/statist1c/ZenoPlay-TV-app-for-Android/releases/download/1.7.5/ZenoPlay-TV.apk)
+
+New arrivals fill the last row of Movies and Series separately before starting another row. Existing posters stay in place while other sources load. Only the final row of each section can have empty spaces.
+
 ## Version 1.7.4 · Byse remote fallback
 
 [Download signed APK 1.7.4](https://github.com/statist1c/ZenoPlay-TV-app-for-Android/releases/download/1.7.4/ZenoPlay-TV.apk)

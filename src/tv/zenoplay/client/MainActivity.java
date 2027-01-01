@@ -442,7 +442,7 @@ public final class MainActivity extends Activity {
     private void homeRows(LinearLayout movies,LinearLayout series,List<ZenoSite.Item> items){
         java.util.ArrayList<ZenoSite.Item> m=new java.util.ArrayList<>(), t=new java.util.ArrayList<>();
         for(ZenoSite.Item i:items) (Catalog.movie(i.url)?m:t).add(i);
-        grid(movies,m);grid(series,t);
+        grid(movies,m,true);grid(series,t,true);
     }
 
     private void genres() {
@@ -646,7 +646,7 @@ public final class MainActivity extends Activity {
             if(on)webViewChecked=false;
         });
         pane.addView(check);
-        setting(pane,"▤   Промени  ·  ZenoPlay TV 1.7.4",this::showChanges);
+        setting(pane,"▤   Промени  ·  ZenoPlay TV 1.7.5",this::showChanges);
         show(shell);pane.requestFocus();
     }
 
@@ -709,7 +709,7 @@ public final class MainActivity extends Activity {
     private String diagnostics(){
         Evidence total=smart.record("total");
         int loads=smart.events.getInt("loads",0);
-        StringBuilder log=new StringBuilder("ZenoPlay TV 1.7.4 · Android API "+android.os.Build.VERSION.SDK_INT);
+        StringBuilder log=new StringBuilder("ZenoPlay TV 1.7.5 · Android API "+android.os.Build.VERSION.SDK_INT);
         log.append("\nУспешни стартове · ").append(total.ok).append("    Неуспешни · ").append(total.failed)
             .append("\n404/410 · ").append(total.missing).append("    Временни проблеми · ").append(total.temporary)
             .append("\nБлокирания · ").append(total.stalls).append("    Буферирания · ").append(total.buffers)
@@ -902,6 +902,10 @@ public final class MainActivity extends Activity {
     }
 
     private void grid(LinearLayout content, List<ZenoSite.Item> items) {
+        grid(content, items, false);
+    }
+
+    private void grid(LinearLayout content, List<ZenoSite.Item> items, boolean appendHome) {
         smart.index(items);
         int width = getResources().getDisplayMetrics().widthPixels - 2 * dp(35);
         int columns = posterColumns();
@@ -912,11 +916,17 @@ public final class MainActivity extends Activity {
         int rowsLeft = (items.size() + columns - 1) / columns;
         int rowEnd = 0;
         LinearLayout line = null;
+        // Only the two home containers hold exclusively poster rows. Keep existing
+        // views (including the focused poster) when the second batch arrives.
+        if (appendHome && content.getChildCount() > 0) {
+            line = (LinearLayout) content.getChildAt(content.getChildCount() - 1);
+            rowEnd = Math.max(0, columns - line.getChildCount());
+        }
         for (int i = 0; i < items.size(); i++) {
             ZenoSite.Item item = items.get(i);
             if (i == rowEnd) {
                 int remaining = items.size() - i;
-                rowEnd += (remaining + rowsLeft - 1) / rowsLeft;
+                rowEnd += appendHome ? columns : (remaining + rowsLeft - 1) / rowsLeft;
                 rowsLeft--;
                 line = row();
                 line.setGravity(Gravity.TOP | Gravity.CENTER_HORIZONTAL);
