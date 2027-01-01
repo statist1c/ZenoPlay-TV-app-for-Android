@@ -1,10 +1,23 @@
-# ZenoPlay TV
+# ZenoPlay TV & ZenoPlay Tab
 
-ZenoPlay TV is an Android TV and Google TV app for browsing movies and series with a remote. The interface is in Bulgarian.
+Choose the Android app for your device. Both use a Bulgarian interface and share a release page. Each app keeps its own history, settings and updates.
+
+| App | Devices | Download 1.7.5 |
+| --- | --- | --- |
+| ZenoPlay TV | Android TV and Google TV with a remote | [ZenoPlay-TV.apk](https://github.com/statist1c/ZenoPlay-TV-app-for-Android/releases/download/1.7.5/ZenoPlay-TV.apk) |
+| ZenoPlay Tab | Android tablets and phones with touchscreens | [ZenoPlay-Tab.apk](https://github.com/statist1c/ZenoPlay-TV-app-for-Android/releases/download/1.7.5/ZenoPlay-Tab.apk) |
+
+## ZenoPlay Tab
+
+[Source, build instructions and phone preview](tablets/README.md)
+
+Rotate the screen to reflow the posters. Tap the menu in the upper left during playback to open the controls. Swipe across the controls for subtitles and settings on narrow screens.
+
+![ZenoPlay Tab on an Android tablet emulator](tablets/docs/tablet.png)
 
 ## Version 1.7.5 · Home screen rows
 
-[Download signed APK 1.7.5](https://github.com/statist1c/ZenoPlay-TV-app-for-Android/releases/download/1.7.5/ZenoPlay-TV.apk)
+[Download TV APK 1.7.5](https://github.com/statist1c/ZenoPlay-TV-app-for-Android/releases/download/1.7.5/ZenoPlay-TV.apk)
 
 New arrivals fill the last row of Movies and Series separately before starting another row. Existing posters stay in place while other sources load. Only the final row of each section can have empty spaces.
 
